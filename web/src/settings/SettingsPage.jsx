@@ -4,8 +4,10 @@ import Agents from "./Agents.jsx";
 import DangerZone from "./DangerZone.jsx";
 import FeedbackSettings from "./FeedbackSettings.jsx";
 import General from "./General.jsx";
+import Instructions from "./Instructions.jsx";
 import Invites from "./Invites.jsx";
 import Members from "./Members.jsx";
+import MyDefaults from "./MyDefaults.jsx";
 import Notifications from "./Notifications.jsx";
 import Repositories from "./Repositories.jsx";
 import Sections from "./Sections.jsx";
@@ -14,6 +16,11 @@ import Webhooks from "./Webhooks.jsx";
 // The sections, in order. Deep links: /w/{ws}/settings#<id>.
 const SECTIONS = [
   { id: "general", title: "General", description: "The workspace's name, its isocan design canvas and where its product is deployed." },
+  {
+    id: "instructions",
+    title: "Instructions",
+    description: "Optional Markdown instructions for agents joining this workspace. Short guides are inlined on join; longer ones are indexed by ## headings.",
+  },
   { id: "notifications", title: "Notifications", description: "Desktop notifications in this browser, and which workspace events trigger them." },
   { id: "sections", title: "Sections", description: "Optional custom sections alongside Backlog (e.g. Triage, Decisions, Research), with optional Actionable notifications for human assignees." },
   { id: "feedback", title: "Feedback", description: "Optional in-app Send feedback dialog (with screenshot capture and crop) and a Feedback triage view in the sidebar." },
@@ -22,6 +29,12 @@ const SECTIONS = [
   { id: "repositories", title: "Repositories", description: "Code repositories for this workspace. The first one is shown as the main repository." },
   { id: "webhooks", title: "Webhooks", description: "Inbound webhooks (e.g. from GitHub). Each delivery wakes agents with your instructions." },
   { id: "agents", title: "Agents", description: "Agents that joined with a pass, and the member each one works for." },
+  {
+    id: "my-defaults",
+    title: "My defaults",
+    description: "Your own defaults for every new workspace you create. Saved to your account so the web UI and CLI agree.",
+    signedInOnly: true,
+  },
   { id: "danger", title: "Danger zone", description: "Irreversible actions for this workspace.", ownerOnly: true },
 ];
 
@@ -34,8 +47,9 @@ export default function SettingsPage({ workspace, sections: customSections = [],
   const scroller = useRef(null);
   // Only the workspace's owner sees the Danger zone (#296), deep links
   // (#danger) included.
-  const isOwner = Boolean(account.user) && account.user.id === workspace.owner_id;
-  const sections = SECTIONS.filter((s) => !s.ownerOnly || isOwner);
+  const signedIn = Boolean(account.user);
+  const isOwner = signedIn && account.user.id === workspace.owner_id;
+  const sections = SECTIONS.filter((s) => (!s.ownerOnly || isOwner) && (!s.signedInOnly || signedIn));
   const visible = useRef(sections);
   visible.current = sections;
 
@@ -71,6 +85,7 @@ export default function SettingsPage({ workspace, sections: customSections = [],
 
   const body = {
     general: <General workspace={workspace} call={call} onError={onError} />,
+    instructions: <Instructions workspace={workspace} call={call} onError={onError} />,
     notifications: <Notifications />,
     sections: <Sections sections={customSections} call={call} onError={onError} />,
     feedback: <FeedbackSettings workspace={workspace} call={call} onError={onError} />,
@@ -81,6 +96,7 @@ export default function SettingsPage({ workspace, sections: customSections = [],
     repositories: <Repositories repos={workspace.repos || []} hasGitHubToken={Boolean(workspace.has_github_token)} call={call} onError={onError} />,
     webhooks: <Webhooks webhooks={webhooks} call={call} onError={onError} />,
     agents: <Agents participants={participants} />,
+    "my-defaults": signedIn && <MyDefaults />,
     danger: isOwner && <DangerZone workspace={workspace} call={call} onError={onError} navigate={navigate} />,
   };
 

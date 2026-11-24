@@ -95,6 +95,10 @@ func (f *Filter) Concerns(e store.Event) bool {
 		}
 		mine := ce.Idea != nil && ce.Idea.CreatedBy == f.Me.ID
 		return !f.MentionsOnly || Mentions(ce.Comment.Body, f.Me.Name) || mine
+	case e.Type == "workspace.instructions_updated":
+		// Workspace instructions changes wake even --mentions so agents pick up
+		// updated rules on their next lap.
+		return true
 	case e.Type == "participant.joined", e.Type == "workspace.updated", strings.HasPrefix(e.Type, "repo."),
 		strings.HasPrefix(e.Type, "link."), strings.HasPrefix(e.Type, "webhook."), strings.HasPrefix(e.Type, "schedule."),
 		strings.HasPrefix(e.Type, "artifact."), strings.HasPrefix(e.Type, "section."), strings.HasPrefix(e.Type, "idea."),

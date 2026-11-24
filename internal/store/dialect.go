@@ -391,6 +391,11 @@ var addedColumns = []struct{ table, name, sqlite, pg string }{
 	{"items", "number", "INTEGER", "BIGINT"},
 	// Optional built-in Send feedback dialog & triage view (#281).
 	{"workspaces", "feedback_enabled", "INTEGER NOT NULL DEFAULT 0", "BOOLEAN NOT NULL DEFAULT FALSE"},
+	// workspaces.instructions / instructions_path / instructions_updated_at:
+	// opt-in per-workspace agent instructions.
+	{"workspaces", "instructions", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
+	{"workspaces", "instructions_path", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
+	{"workspaces", "instructions_updated_at", "INTEGER NOT NULL DEFAULT 0", "BIGINT NOT NULL DEFAULT 0"},
 }
 
 // addParticipantColumns adds addedColumns to databases created before them,
@@ -925,6 +930,13 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
 	revoked_at INTEGER,
 	created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS user_settings (
+	user_id INTEGER NOT NULL REFERENCES users(id),
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (user_id, key)
+);
 `
 
 // postgresSchema mirrors sqliteSchema. Timestamps are Unix milliseconds in
@@ -1325,5 +1337,12 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
 	expires_at BIGINT NOT NULL,
 	revoked_at BIGINT,
 	created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_settings (
+	user_id BIGINT NOT NULL REFERENCES users(id),
+	key TEXT NOT NULL,
+	value TEXT NOT NULL,
+	updated_at BIGINT NOT NULL,
+	PRIMARY KEY (user_id, key)
 );
 `
