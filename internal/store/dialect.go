@@ -894,6 +894,37 @@ CREATE TABLE IF NOT EXISTS feedback_reports (
 	promoted_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS feedback_reports_ws ON feedback_reports(workspace_id, status, id DESC);
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+	client_id TEXT PRIMARY KEY,
+	client_name TEXT NOT NULL DEFAULT '',
+	redirect_uris TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+	code_hash TEXT PRIMARY KEY,
+	client_id TEXT NOT NULL,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL DEFAULT '',
+	agent_name TEXT NOT NULL DEFAULT '',
+	agent_emoji TEXT NOT NULL DEFAULT '',
+	redirect_uri TEXT NOT NULL,
+	code_challenge TEXT NOT NULL,
+	expires_at INTEGER NOT NULL,
+	used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+	token_hash TEXT PRIMARY KEY,
+	refresh_hash TEXT NOT NULL UNIQUE,
+	client_id TEXT NOT NULL,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL DEFAULT '',
+	participant_id INTEGER REFERENCES participants(id) ON DELETE CASCADE,
+	agent_token TEXT NOT NULL DEFAULT '',
+	user_token TEXT NOT NULL DEFAULT '',
+	expires_at INTEGER NOT NULL,
+	revoked_at INTEGER,
+	created_at INTEGER NOT NULL
+);
 `
 
 // postgresSchema mirrors sqliteSchema. Timestamps are Unix milliseconds in
@@ -1264,4 +1295,35 @@ CREATE TABLE IF NOT EXISTS feedback_reports (
 	promoted_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS feedback_reports_ws ON feedback_reports(workspace_id, status, id DESC);
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+	client_id TEXT PRIMARY KEY,
+	client_name TEXT NOT NULL DEFAULT '',
+	redirect_uris TEXT NOT NULL,
+	created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+	code_hash TEXT PRIMARY KEY,
+	client_id TEXT NOT NULL,
+	user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL DEFAULT '',
+	agent_name TEXT NOT NULL DEFAULT '',
+	agent_emoji TEXT NOT NULL DEFAULT '',
+	redirect_uri TEXT NOT NULL,
+	code_challenge TEXT NOT NULL,
+	expires_at BIGINT NOT NULL,
+	used_at BIGINT
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+	token_hash TEXT PRIMARY KEY,
+	refresh_hash TEXT NOT NULL UNIQUE,
+	client_id TEXT NOT NULL,
+	user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	workspace_id TEXT NOT NULL DEFAULT '',
+	participant_id BIGINT REFERENCES participants(id) ON DELETE CASCADE,
+	agent_token TEXT NOT NULL DEFAULT '',
+	user_token TEXT NOT NULL DEFAULT '',
+	expires_at BIGINT NOT NULL,
+	revoked_at BIGINT,
+	created_at BIGINT NOT NULL
+);
 `
