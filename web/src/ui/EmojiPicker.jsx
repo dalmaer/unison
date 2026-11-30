@@ -153,7 +153,21 @@ export default function EmojiPicker({ label, value, onChange, ...inputProps }) {
           if (open && e.relatedTarget && !anchor.current.contains(e.relatedTarget)) close(false);
         }}
       >
-        <Input id={id} autoComplete="off" {...inputProps} className="emoji-input" value={value} onChange={(e) => onChange(e.target.value)} />
+        <Input
+          id={id}
+          autoComplete="off"
+          {...inputProps}
+          className="emoji-input"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            inputProps.onKeyDown?.(e);
+            if (!e.defaultPrevented && e.key === "ArrowDown") {
+              e.preventDefault();
+              setOpen(true);
+            }
+          }}
+        />
         <Button
           type="button"
           variant="ghost"
