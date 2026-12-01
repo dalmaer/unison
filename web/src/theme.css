@@ -177,6 +177,17 @@
 [data-theme="dark"] {
   color-scheme: dark;
 }
+/* Once the app runs, AppTheme (ui/AppTheme.jsx) sets <html data-color-mode> to
+   the resolved mode so the page and GraphicalProvider switch together when the
+   OS flips in auto. */
+:root[data-color-mode="light"],
+[data-color-mode="light"] {
+  color-scheme: light;
+}
+:root[data-color-mode="dark"],
+[data-color-mode="dark"] {
+  color-scheme: dark;
+}
 
 :root {
   --neutral-1: light-dark(#ffffff, #000000);
@@ -4836,23 +4847,26 @@ button.md-mention-chip.md-mention-me:hover {
   height: auto;
 }
 
-/* The screenshot follows the color mode: data-theme light/dark, or the OS
-   preference in auto. The hidden one is lazy, so it never downloads. */
+/* The screenshot follows the color mode: data-color-mode once AppTheme runs,
+   else data-theme light/dark or the OS preference in auto. The hidden one is
+   lazy, so it never downloads. */
 .shot-dark,
-[data-theme="dark"] .shot-light {
+[data-theme="dark"]:not([data-color-mode]) .shot-light,
+[data-color-mode="dark"] .shot-light {
   display: none;
 }
 
-[data-theme="dark"] .shot-dark {
+[data-theme="dark"]:not([data-color-mode]) .shot-dark,
+[data-color-mode="dark"] .shot-dark {
   display: block;
 }
 
 @media (prefers-color-scheme: dark) {
-  [data-theme="auto"] .shot-light {
+  [data-theme="auto"]:not([data-color-mode]) .shot-light {
     display: none;
   }
 
-  [data-theme="auto"] .shot-dark {
+  [data-theme="auto"]:not([data-color-mode]) .shot-dark {
     display: block;
   }
 }

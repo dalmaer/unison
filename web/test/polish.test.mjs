@@ -23,6 +23,7 @@ let BacklogDialogModule;
 let IdeasModule;
 let ChatModule;
 let MentionModule;
+let AppThemeModule;
 
 function collectSourceFiles(dir) {
   const out = [];
@@ -59,6 +60,7 @@ before(async () => {
   IdeasModule = await vite.ssrLoadModule("/src/Ideas.jsx");
   ChatModule = await vite.ssrLoadModule("/src/Chat.jsx");
   MentionModule = await vite.ssrLoadModule("/src/mentions.jsx");
+  AppThemeModule = await vite.ssrLoadModule("/src/ui/AppTheme.jsx");
 });
 
 after(async () => {
@@ -600,4 +602,18 @@ test("CopyLinkButton, SidebarResizer clamping, Chat, and ItemDialog render clean
     ),
   );
   assert.ok(ideasHtml.includes("Math rendering"));
+});
+
+test("AppTheme renders GraphicalProvider with resolved colorMode and theme.css maps data-color-mode", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(AppThemeModule.default, null, React.createElement("span", null, "themed")),
+  );
+  assert.ok(html.includes('class="graphical-theme"'));
+  assert.ok(html.includes('data-color-mode="light"'));
+  assert.ok(html.includes("themed"));
+
+  const css = fs.readFileSync(path.join(srcRoot, "theme.css"), "utf8");
+  assert.ok(css.includes(':root[data-color-mode="light"]'));
+  assert.ok(css.includes(':root[data-color-mode="dark"]'));
+  assert.ok(css.includes('[data-color-mode="dark"] .shot-dark'));
 });
