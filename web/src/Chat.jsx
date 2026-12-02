@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clearDraft, getDraft, resolveImageUploadInDraft, setDraft } from "./chatDrafts.js";
 import { Check, CircleAlert, CircleCheck, Ellipsis, ListChecks, ListPlus, MessageSquare, Pause, Play, Repeat, Reply, RotateCcw, Undo2, UserCheck, UserMinus, UserPlus, X } from "lucide-react";
 import { itemNum } from "./backlogFormat.js";
-import { itemLink, messageHref } from "./nav.js";
+import { itemLink, messageHref, readIntParam, threadHref, withSearchParam } from "./nav.js";
 import Button from "./ui/Button.jsx";
 import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import { MentionProvider, MentionTextarea } from "./mentions.jsx";
@@ -40,11 +40,37 @@ export const REACTIONS = [
   { emoji: "😂", label: "Laughing" },
 ];
 
-export default function Chat({ workspaceId, messages, activity = [], updateMessages, newAfter, mention, onMentioned, items, participants, me, call, onError, shown, head, error, hasMoreMessages = false, loadingOlder = false, onLoadOlder }) {
+function urlThreadId() {
+  if (typeof window === "undefined") return null;
+  return readIntParam(window.location.search, "thread");
+}
+
+export default function Chat({ workspaceId, messages, activity = [], updateMessages, newAfter, mention, onMentioned, items, participants, me, call, onError, shown, requestedThread, head, error, hasMoreMessages = false, loadingOlder = false, onLoadOlder }) {
   const [actionsFor, setActionsFor] = useState(null); // Touch: the message whose actions are shown.
-  const [threadId, setThreadId] = useState(null); // The thread open in the panel (its first message).
+  const [threadId, setThreadIdState] = useState(() => urlThreadId() ?? requestedThread?.id ?? null); // The thread open in the panel (its first message).
+  const [fetchedThread, setFetchedThread] = useState(null); // { rootId, messages }: fetched via GET /messages/{id}/thread for archived or partial threads.
+  const [threadNotice, setThreadNotice] = useState("");
   const [prefill, setPrefill] = useState(null); // {text, at}: start the thread composer with this.
   const [localMention, setLocalMention] = useState(null);
+  const setThreadId = useCallback((next, { preserveHash = false } = {}) => {
+    setThreadIdState(next);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", withSearchParam(window.location.href, "thread", next, { clearHash: !preserveHash }));
+    }
+  }, []);
+  useEffect(() => {
+    const onPop = () => setThreadIdState(urlThreadId());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  useEffect(() => {
+    if (requestedThread?.id) setThreadIdState(requestedThread.id);
+  }, [requestedThread?.id, requestedThread?.at]);
+  useEffect(() => {
+    if (!threadNotice) return;
+    const t = setTimeout(() => setThreadNotice(""), 5000);
+    return () => clearTimeout(t);
+  }, [threadNotice]);
   const bottom = useRef(null);
   const logRef = useRef(null);
   const initialScrolled = useRef(false);
@@ -84,37 +110,111 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
     }
   };
 
-  const byId = new Map(shownMessages.map((m) => [m.id, m]));
-  const replies = new Map();
-  for (const m of shownMessages) {
-    if (m.parent_id && byId.has(m.parent_id)) {
-      replies.set(m.parent_id, [...(replies.get(m.parent_id) || []), m]);
+  const byId = useMemo(() => new Map(shownMessages.map((m) => [m.id, m])), [shownMessages]);
+  const replies = useMemo(() => {
+    const map = new Map();
+    for (const m of shownMessages) {
+      if (m.parent_id && byId.has(m.parent_id)) {
+        map.set(m.parent_id, [...(map.get(m.parent_id) || []), m]);
+      }
     }
-  }
+    return map;
+  }, [shownMessages, byId]);
   const roots = shownMessages.filter((m) => !m.parent_id || !byId.has(m.parent_id));
   const log = byTime(roots, visibleActivity);
-  const thread = threadId ? byId.get(threadId) : null;
+
+  // Fetch the complete thread directly via GET /messages/{id}/thread when
+  // opening a thread (especially archived threads outside the loaded page or
+  // links that passed a reply ID as ?thread=<replyId>).
+  const fetchedRootId = fetchedThread?.rootId ?? null;
+  const threadInLoaded = threadId !== null && byId.has(threadId);
+  useEffect(() => {
+    if (!call || typeof threadId !== "number") return;
+    if (fetchedRootId === threadId) return;
+    let active = true;
+    call("GET", `/messages/${threadId}/thread`)
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const root = list[0];
+        setFetchedThread({ rootId: root.id, messages: list });
+        if (root.id !== threadId) {
+          setThreadId(root.id, { preserveHash: true });
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        if (!threadInLoaded) {
+          setThreadNotice(`There's no thread #${threadId}.`);
+          setThreadId(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [call, threadId, fetchedRootId, threadInLoaded, setThreadId]);
+
+  // Combine the fetched thread snapshot with live/pending messages so SSE
+  // replies, reactions, and action updates always win without shifting the
+  // main chat log's pagination cursor.
+  const threadMessages = useMemo(() => {
+    if (!threadId) return [];
+    const merged = new Map();
+    if (fetchedThread?.rootId === threadId) {
+      for (const m of fetchedThread.messages) merged.set(m.id, m);
+    }
+    const pendingInThread = [];
+    for (const m of shownMessages) {
+      if (m.id === threadId || m.parent_id === threadId) {
+        if (m.pending) pendingInThread.push(m);
+        else merged.set(m.id, m);
+      }
+    }
+    const confirmed = [...merged.values()].sort((a, b) => a.id - b.id);
+    return pendingInThread.length ? [...confirmed, ...pendingInThread] : confirmed;
+  }, [threadId, fetchedThread, shownMessages]);
+
+  const thread = threadId ? threadMessages.find((m) => m.id === threadId) || byId.get(threadId) || null : null;
+  const threadReplies = useMemo(() => (thread ? threadMessages.filter((m) => m.parent_id === thread.id) : []), [thread, threadMessages]);
+  const threadRepliesMap = useMemo(() => (thread ? new Map([[thread.id, threadReplies]]) : replies), [thread, threadReplies, replies]);
+
+  // If a deep-linked message (#msg-id) is outside the currently loaded page,
+  // fetch its thread directly in one request instead of paginating page by page.
+  const shownInLoaded = Boolean(shown && (byId.has(shown.id) || threadMessages.some((m) => m.id === shown.id)));
+  useEffect(() => {
+    if (!shown || !call || shownInLoaded) return;
+    let active = true;
+    call("GET", `/messages/${shown.id}/thread`)
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const root = list[0];
+        setFetchedThread({ rootId: root.id, messages: list });
+        setThreadId(root.id, { preserveHash: true });
+      })
+      .catch(() => {
+        if (!active) return;
+        setThreadNotice(`There's no message #${shown.id}.`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [shown?.id, shown?.at, call, shownInLoaded, setThreadId]);
 
   useOpenShownThread(shown, byId, setThreadId);
-  const shownMessage = shown ? byId.get(shown.id) : null;
-  const needsOlderForShown = Boolean(
-    shown &&
-      hasMoreMessages &&
-      (!byId.has(shown.id) || (shownMessage?.parent_id && !byId.has(shownMessage.parent_id))),
-  );
-  useEffect(() => {
-    if (needsOlderForShown && !loadingOlder) onLoadOlder?.();
-  }, [needsOlderForShown, loadingOlder, messages.length]);
-  const shownParent = shownMessage?.parent_id && byId.has(shownMessage.parent_id) ? shownMessage.parent_id : null;
+  const shownMessage = shown ? byId.get(shown.id) || threadMessages.find((m) => m.id === shown.id) || null : null;
+  const shownParent = shownMessage?.parent_id ? shownMessage.parent_id : null;
   const threadReady = !shownParent || thread?.id === shownParent;
-  const flashed = useShowMessage(shown, messages, threadReady);
-  const readUpTo = useThreadsRead(thread, replies);
+  const searchableMessages = useMemo(
+    () => (threadMessages.length ? [...messages, ...threadMessages.filter((m) => !byId.has(m.id))] : messages),
+    [messages, threadMessages, byId],
+  );
+  const flashed = useShowMessage(shown, searchableMessages, threadReady, Boolean(thread));
+  const readUpTo = useThreadsRead(thread, threadRepliesMap);
   useEffect(() => {
     if (!thread) return;
     const onKey = (e) => e.key === "Escape" && setThreadId(null);
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [Boolean(thread)]);
+  }, [Boolean(thread), setThreadId]);
 
   // Reply: in the message's thread (opening it), to its author (a
   // prefilled @mention).
@@ -129,7 +229,11 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
   // a failed call puts it back.
   const react = async (m, emoji) => {
     const mine = m.reactions?.some((r) => r.emoji === emoji && r.by.includes(me?.id));
-    const show = (on) => updateMessages((list) => list.map((x) => (x.id === m.id ? { ...x, reactions: withReaction(x.reactions || [], emoji, me?.id, on) } : x)));
+    const apply = (list, on) => list.map((x) => (x.id === m.id ? { ...x, reactions: withReaction(x.reactions || [], emoji, me?.id, on) } : x));
+    const show = (on) => {
+      updateMessages((list) => apply(list, on));
+      setFetchedThread((ft) => (ft ? { ...ft, messages: apply(ft.messages, on) } : ft));
+    };
     show(!mine);
     try {
       await call(mine ? "DELETE" : "PUT", `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`);
@@ -141,7 +245,11 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
   // setDone marks a message that asks you to act done (or not), at once;
   // a failed call puts it back.
   const setDone = async (m, done) => {
-    const show = (on) => updateMessages((list) => list.map((x) => (x.id === m.id ? { ...x, done_by: withDone(x, me?.id, on) } : x)));
+    const apply = (list, on) => list.map((x) => (x.id === m.id ? { ...x, done_by: withDone(x, me?.id, on) } : x));
+    const show = (on) => {
+      updateMessages((list) => apply(list, on));
+      setFetchedThread((ft) => (ft ? { ...ft, messages: apply(ft.messages, on) } : ft));
+    };
     show(done);
     try {
       await call(done ? "POST" : "DELETE", `/messages/${m.id}/done`);
@@ -171,9 +279,11 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
       setPending((list) => list.filter((x) => x !== temp));
     }
   };
-  const messageProps = (m, root) => ({
+  const messageProps = (m, root, inThread = false) => ({
     workspaceId,
     message: m,
+    inThread,
+    inMainLog: byId.has(m.id),
     onDone: (done) => setDone(m, done),
     isNew: m.id > newAfter,
     participants,
@@ -194,6 +304,11 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
     <section className={thread ? "screen chat chat-thread-open" : "screen chat"} aria-label="Chat">
       <ScreenHead title="Chat">{head}</ScreenHead>
       {error}
+      {threadNotice && (
+        <p role="status" className="error-bar notice-bar">
+          <span>{threadNotice}</span>
+        </p>
+      )}
       <MentionProvider onMentionClick={insertMention}>
       <div className="chat-body" ref={body} style={threadWidth ? { "--thread-width": `${threadWidth}px` } : undefined}>
         <div className="chat-main">
@@ -246,17 +361,22 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
             <header className="thread-head">
               <MessageSquare aria-hidden="true" />
               <span className="thread-title">Thread</span>
-              <span className="thread-count">{countLabel((replies.get(thread.id) || []).length)}</span>
+              <span className="thread-count">{countLabel(threadReplies.length)}</span>
               <span className="spacer" />
+              <CopyLinkButton
+                href={threadHref(thread.id, workspaceId)}
+                label={`Copy link to thread #${thread.id}`}
+                title="Copy link to thread"
+              />
               <Button variant="ghost" iconOnly aria-label="Close thread" title="Close thread (Esc)" onClick={() => setThreadId(null)}>
                 <X aria-hidden="true" />
               </Button>
             </header>
-            <ThreadLog key={thread.id} replies={replies.get(thread.id) || []}>
-              <Message {...messageProps(thread, thread)} />
+            <ThreadLog key={thread.id} replies={threadReplies}>
+              <Message {...messageProps(thread, thread, true)} />
               <div className="thread-replies">
-                {(replies.get(thread.id) || []).map((r) => (
-                  <Message key={r.id} {...messageProps(r, thread)} />
+                {threadReplies.map((r) => (
+                  <Message key={r.id} {...messageProps(r, thread, true)} />
                 ))}
               </div>
             </ThreadLog>
@@ -431,8 +551,8 @@ function useOpenShownThread(shown, byId, setThreadId) {
   const message = shown ? byId.get(shown.id) : null;
   const parent = message?.parent_id && byId.has(message.parent_id) ? message.parent_id : null;
   useEffect(() => {
-    if (parent) setThreadId(parent);
-  }, [parent, shown?.at]);
+    if (parent) setThreadId(parent, { preserveHash: true });
+  }, [parent, shown?.at, setThreadId]);
 }
 
 // Composer writes a message: to the main chat, or with parent a reply in
@@ -581,7 +701,7 @@ function itemMentioned(text, items) {
 
 // useShowMessage scrolls to the shown message once it is rendered, focuses
 // it, and returns its id while it should be highlighted.
-function useShowMessage(shown, messages, ready = true) {
+function useShowMessage(shown, messages, ready = true, threadOpen = false) {
   const [flashed, setFlashed] = useState(null);
   const present = Boolean(shown && ready && messages.some((m) => m.id === shown.id));
   useEffect(() => {
@@ -589,7 +709,9 @@ function useShowMessage(shown, messages, ready = true) {
     setFlashed(shown.id);
     // After the bottom-scroll and any dialog's focus restore.
     const go = setTimeout(() => {
-      const el = document.getElementById(`msg-${shown.id}`);
+      const el =
+        (threadOpen && document.querySelector(`.thread-panel [data-msg-id="${shown.id}"]`)) ||
+        document.getElementById(`msg-${shown.id}`);
       el?.scrollIntoView({ block: "center" });
       el?.focus({ preventScroll: true });
     }, 80);
@@ -598,20 +720,24 @@ function useShowMessage(shown, messages, ready = true) {
       clearTimeout(go);
       clearTimeout(done);
     };
-  }, [present, shown?.at]);
+  }, [present, shown?.at, threadOpen]);
   return flashed;
 }
 
-function Message({ workspaceId, message, onDone, isNew, participants, me, flashed, onReply, onReact, actionsOpen, onToggleActions, children }) {
+function Message({ workspaceId, message, inThread = false, inMainLog = false, onDone, isNew, participants, me, flashed, onReply, onReact, actionsOpen, onToggleActions, children }) {
   const author = participants.find((p) => p.id === message.author_id);
   const asksMe = Boolean(me) && (message.action_for || []).includes(me.id);
   const needsMe = asksMe && !(message.done_by || []).includes(me.id);
   const mentioned = isNew && me && message.author_id !== me.id && new RegExp(`@(${me.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|all|everyone)\\b`, "i").test(message.body);
   const created = new Date(message.created_at);
   const isReply = Boolean(message.parent_id);
+  const copyHref = isReply
+    ? messageHref(message.id, workspaceId, message.parent_id)
+    : messageHref(message.id, workspaceId);
   return (
     <div
-      id={`msg-${message.id}`}
+      id={inThread && !isReply && inMainLog ? undefined : `msg-${message.id}`}
+      data-msg-id={message.id}
       tabIndex={-1}
       className={["msg", message.pending && "msg-pending", needsMe ? "needs-me" : !asksMe && mentioned && "mention", flashed === message.id && "msg-flash", actionsOpen && "msg-actions-open"].filter(Boolean).join(" ")}
     >
@@ -647,7 +773,7 @@ function Message({ workspaceId, message, onDone, isNew, participants, me, flashe
         </Button>
         {!message.pending && (
           <CopyLinkButton
-            href={messageHref(message.id, workspaceId)}
+            href={copyHref}
             className="msg-action msg-copy-link"
             label="Copy link to message"
             title="Copy link"

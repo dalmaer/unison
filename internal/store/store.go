@@ -1205,6 +1205,26 @@ func (s *Store) ItemMessages(ctx context.Context, wsID string, itemID int64) ([]
 	return s.withDetails(ctx, wsID)(scanMessages(s.db.QueryContext(ctx, selectMessages+` WHERE m.workspace_id = ? AND m.item_id = ? ORDER BY m.id`, wsID, realID)))
 }
 
+// ThreadMessages returns the thread root and all its replies in wsID, oldest
+// first, with reactions and action details attached. messageID may be either
+// the thread root or any reply in the thread; returns ErrNotFound when wsID
+// has no such message.
+func (s *Store) ThreadMessages(ctx context.Context, wsID string, messageID int64) ([]Message, error) {
+	var rootID int64
+	var parentID sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT id, parent_id FROM messages WHERE workspace_id = ? AND id = ?`, wsID, messageID).Scan(&rootID, &parentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if parentID.Valid {
+		rootID = parentID.Int64
+	}
+	return s.withDetails(ctx, wsID)(scanMessages(s.db.QueryContext(ctx, selectMessages+` WHERE m.workspace_id = ? AND (m.id = ? OR m.parent_id = ?) ORDER BY m.id`, wsID, rootID, rootID)))
+}
+
 // ---- Events ----
 
 // EventsAfter returns up to limit events in a workspace with seq > after.

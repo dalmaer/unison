@@ -359,6 +359,53 @@ func TestMessagesThreadOneLevel(t *testing.T) {
 	}
 }
 
+func TestThreadMessages(t *testing.T) {
+	s, _, a, b := setup(t)
+	ctx := context.Background()
+	other, _, _ := s.PostMessage(ctx, a, "unrelated message", nil, nil)
+	root, _, _ := s.PostMessage(ctx, a, "thread root", nil, nil)
+	r1, _, _ := s.PostMessage(ctx, b, "first reply", &root.ID, nil)
+	r2, _, _ := s.PostMessage(ctx, a, "second reply", &r1.ID, nil)
+	if _, _, err := s.React(ctx, b, root.ID, "👍", true); err != nil {
+		t.Fatal(err)
+	}
+
+	fromRoot, err := s.ThreadMessages(ctx, a.WorkspaceID, root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fromRoot) != 3 || fromRoot[0].ID != root.ID || fromRoot[1].ID != r1.ID || fromRoot[2].ID != r2.ID {
+		t.Fatalf("ThreadMessages(root) = %+v, want [root, r1, r2]", fromRoot)
+	}
+	if len(fromRoot[0].Reactions) != 1 {
+		t.Errorf("root reactions = %+v, want 1", fromRoot[0].Reactions)
+	}
+
+	// Passing a reply ID resolves to its thread root and returns the full thread.
+	fromReply, err := s.ThreadMessages(ctx, a.WorkspaceID, r2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fromReply) != 3 || fromReply[0].ID != root.ID {
+		t.Fatalf("ThreadMessages(reply) = %+v, want [root, r1, r2]", fromReply)
+	}
+
+	// Standalone message with no replies returns just itself.
+	solo, err := s.ThreadMessages(ctx, a.WorkspaceID, other.ID)
+	if err != nil || len(solo) != 1 || solo[0].ID != other.ID {
+		t.Fatalf("ThreadMessages(other) = %+v, err %v", solo, err)
+	}
+
+	// Missing or cross-workspace message returns ErrNotFound.
+	if _, err := s.ThreadMessages(ctx, a.WorkspaceID, 99999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ThreadMessages(missing) err = %v, want ErrNotFound", err)
+	}
+	ws2, _, _ := s.CreateWorkspace(ctx, "Other", "", "")
+	if _, err := s.ThreadMessages(ctx, ws2.ID, root.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ThreadMessages(other ws) err = %v, want ErrNotFound", err)
+	}
+}
+
 // TestConcurrentWriters exercises the writer serialization that Postgres
 // relies on (SQLite serializes anyway): auto-named joins get distinct names,
 // concurrent adds and moves keep positions a dense 1..n, and event seqs are
