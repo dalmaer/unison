@@ -63,6 +63,8 @@ type Server struct {
 	version    string
 	webVersion string
 	indexHTML  []byte
+
+	mcpHandler http.Handler
 }
 
 // SetVersion sets the build version advertised by X-Unison-Version and /api/version.
@@ -79,6 +81,7 @@ func New(st *store.Store, web fs.FS) *Server {
 		reviewFails: reviewLimiter{retry: reviewRetry}}
 	s.webVersion, s.indexHTML = prepareWebAssets(web)
 	s.SetAuth(AuthConfig{})
+	s.initMCP()
 	s.routes()
 	return s
 }
@@ -150,7 +153,7 @@ func formatRequestRoute(method, pattern, path string) string {
 }
 
 func isStreamingOrLongPoll(path string) bool {
-	return strings.HasSuffix(path, "/events") || strings.HasSuffix(path, "/stream") || path == "/download/unison"
+	return strings.HasSuffix(path, "/events") || strings.HasSuffix(path, "/stream") || strings.HasSuffix(path, "/mcp") || path == "/download/unison"
 }
 
 // ServeHTTP implements http.Handler.
@@ -228,6 +231,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /w/{ws}/agent.md", s.doorway)
 	m.HandleFunc("POST /hooks/{token}", s.receiveHook)
 	m.HandleFunc("GET /download/unison", s.download)
+	m.HandleFunc("/mcp", s.serveMCP)
+	m.HandleFunc("/w/{ws}/mcp", s.serveMCP)
+	s.mcpOAuthRoutes()
 	s.authRoutes()
 	m.HandleFunc("/", s.serveWeb)
 
