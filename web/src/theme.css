@@ -5681,6 +5681,10 @@ button.md-mention-chip.md-mention-me:hover {
   background: var(--surface-hover);
 }
 
+.todo-item.todo-flash {
+  animation: msg-flash 2.5s var(--motion-easing);
+}
+
 .todo-main {
   display: flex;
   align-items: flex-start;

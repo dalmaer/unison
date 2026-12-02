@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Play, Plus, Repeat, Trash2 } from "lucide-react";
 import { itemNum, submitOnModEnter } from "./backlogFormat.js";
-import { itemLink } from "./nav.js";
+import { itemLink, readIntParam, scheduleHref, withSearchParam } from "./nav.js";
 import { MentionTextarea } from "./mentions.jsx";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import Button from "./ui/Button.jsx";
+import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import Dialog from "./ui/Dialog.jsx";
 import Field from "./ui/Field.jsx";
 import { Input, Select } from "./ui/Input.jsx";
@@ -61,8 +62,25 @@ export function RecurringMarker({ item }) {
   );
 }
 
-export default function Recurring({ schedules, setSchedules, call, onError, head, error }) {
-  const [editing, setEditing] = useState(null); // A schedule id, or "new".
+function scheduleFromURL() {
+  if (typeof window === "undefined") return null;
+  return readIntParam(window.location.search, "schedule");
+}
+
+export default function Recurring({ workspaceId, schedules, schedulesLoaded = true, setSchedules, call, onError, head, error }) {
+  const [editing, setEditingState] = useState(scheduleFromURL); // A schedule id, or "new".
+  const seenSchedule = useRef(null);
+  const setEditing = useCallback((next) => {
+    setEditingState(next);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", withSearchParam(window.location.href, "schedule", next));
+    }
+  }, []);
+  useEffect(() => {
+    const onPop = () => setEditingState(scheduleFromURL());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   useKeyShortcut(
     (e) => !e.shiftKey && (e.key === "c" || e.key === "C"),
     () => setEditing("new"),
@@ -85,8 +103,12 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
   const activeSchedule = editing && editing !== "new" ? schedules.find((s) => s.id === editing) : null;
 
   useEffect(() => {
-    if (editing !== null && editing !== "new" && !activeSchedule) setEditing(null);
-  }, [editing, activeSchedule]);
+    if (editing === null || editing === "new" || activeSchedule) {
+      seenSchedule.current = activeSchedule ? editing : null;
+      return;
+    }
+    if (seenSchedule.current === editing || schedulesLoaded || schedules.length > 0) setEditing(null);
+  }, [editing, activeSchedule, schedulesLoaded, schedules.length, setEditing]);
 
   useEffect(() => {
     if (!ran) return;
@@ -167,6 +189,7 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
       {(editing === "new" || activeSchedule) && (
         <ScheduleDialog
           key={editing}
+          workspaceId={workspaceId}
           schedule={activeSchedule}
           {...{ run, add, saved, removed }}
           onRan={setRan}
@@ -182,7 +205,7 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
 // run. onRan gets the server's {item, added}. A new schedule is handed to
 // add and the dialog closes at once; saved and removed apply an edit or a
 // delete.
-function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) {
+function ScheduleDialog({ workspaceId, schedule, run, add, saved, removed, onRan, onClose }) {
   const [title, setTitle] = useState(schedule?.title || "");
   const [body, setBody] = useState(schedule?.body || "");
   const [cadence, setCadence] = useState(schedule?.cadence || "daily");
@@ -220,7 +243,20 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
     }
   };
   return (
-    <Dialog title={schedule ? "Recurring task" : "New recurring task"} onClose={onClose} className="item-dialog">
+    <Dialog
+      title={schedule ? "Recurring task" : "New recurring task"}
+      head={
+        schedule && (
+          <CopyLinkButton
+            href={scheduleHref(schedule.id, workspaceId || schedule.workspace_id)}
+            label={`Copy link to recurring task #${schedule.id}`}
+            title="Copy link to recurring task"
+          />
+        )
+      }
+      onClose={onClose}
+      className="item-dialog"
+    >
       <form className="form item-form" onSubmit={save} onKeyDown={submitOnModEnter}>
         <Field label="Title">
           <Input required data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What needs doing each time?" />

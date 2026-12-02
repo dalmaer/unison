@@ -271,6 +271,7 @@ func (s *Server) routes() {
 	h("PUT "+ws+"/read", s.auth(s.markRead))
 	h("GET "+ws+"/actions", s.auth(s.listActions))
 	h("GET "+ws+"/messages/{id}", s.getMessage)
+	h("GET "+ws+"/messages/{id}/thread", s.listThreadMessages)
 	h("PUT "+ws+"/messages/{id}/reactions/{emoji}", s.auth(s.react(true)))
 	h("DELETE "+ws+"/messages/{id}/reactions/{emoji}", s.auth(s.react(false)))
 	h("POST "+ws+"/messages/{id}/done", s.auth(s.markDone(true)))
@@ -812,6 +813,15 @@ func (s *Server) getMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := s.store.GetMessage(r.Context(), r.PathValue("ws"), id)
 	s.respond(w, http.StatusOK, m, nil, err)
+}
+
+func (s *Server) listThreadMessages(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.store.ThreadMessages(r.Context(), r.PathValue("ws"), id)
+	s.respond(w, http.StatusOK, list, nil, err)
 }
 
 // react puts (on) or takes back your reaction {emoji} (an emoji or a name

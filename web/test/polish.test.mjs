@@ -18,10 +18,14 @@ let LatexMath;
 let Markdown;
 let MessageFoldModule;
 let CopyLinkModule;
+let NavModule;
 let WorkspaceModule;
 let BacklogDialogModule;
 let IdeasModule;
 let ChatModule;
+let RecurringModule;
+let FeedbackModule;
+let TodosModule;
 let MentionModule;
 
 function collectSourceFiles(dir) {
@@ -54,10 +58,14 @@ before(async () => {
   Markdown = (await vite.ssrLoadModule("/src/Markdown.jsx")).default;
   MessageFoldModule = await vite.ssrLoadModule("/src/MessageFold.jsx");
   CopyLinkModule = await vite.ssrLoadModule("/src/ui/CopyLinkButton.jsx");
+  NavModule = await vite.ssrLoadModule("/src/nav.js");
   WorkspaceModule = await vite.ssrLoadModule("/src/Workspace.jsx");
   BacklogDialogModule = await vite.ssrLoadModule("/src/BacklogItemDialog.jsx");
   IdeasModule = await vite.ssrLoadModule("/src/Ideas.jsx");
   ChatModule = await vite.ssrLoadModule("/src/Chat.jsx");
+  RecurringModule = await vite.ssrLoadModule("/src/Recurring.jsx");
+  FeedbackModule = await vite.ssrLoadModule("/src/Feedback.jsx");
+  TodosModule = await vite.ssrLoadModule("/src/Todos.jsx");
   MentionModule = await vite.ssrLoadModule("/src/mentions.jsx");
 });
 
@@ -600,4 +608,125 @@ test("CopyLinkButton, SidebarResizer clamping, Chat, and ItemDialog render clean
     ),
   );
   assert.ok(ideasHtml.includes("Math rendering"));
+});
+
+test("deep links for threads, schedules, feedback, todos, and custom sections", async () => {
+  const {
+    itemHref,
+    messageHref,
+    threadHref,
+    ideaHref,
+    scheduleHref,
+    feedbackHref,
+    todoHref,
+    readIntParam,
+    withSearchParam,
+  } = NavModule;
+  const { default: Chat } = ChatModule;
+  const { default: Recurring } = RecurringModule;
+  const { default: Feedback } = FeedbackModule;
+  const { default: Todos } = TodosModule;
+  const { MentionProvider } = MentionModule;
+
+  assert.equal(itemHref(42, "ws_1"), "/w/ws_1?item=42");
+  assert.equal(itemHref(42, "ws_1", "decisions"), "/w/ws_1/s/decisions?item=42");
+  assert.equal(messageHref(4450, "ws_1"), "/w/ws_1/chat#msg-4450");
+  assert.equal(messageHref(4462, "ws_1", 4450), "/w/ws_1/chat?thread=4450#msg-4462");
+  assert.equal(threadHref(4450, "ws_1"), "/w/ws_1/chat?thread=4450");
+  assert.equal(ideaHref(7, "ws_1"), "/w/ws_1/ideas?idea=7");
+  assert.equal(scheduleHref(12, "ws_1"), "/w/ws_1/recurring?schedule=12");
+  assert.equal(feedbackHref(9, "ws_1"), "/w/ws_1/feedback?feedback=9");
+  assert.equal(todoHref(5, "ws_1"), "/w/ws_1/todos?todo=5");
+
+  assert.equal(readIntParam("?thread=4450", "thread"), 4450);
+  assert.equal(readIntParam("?thread=abc", "thread"), null);
+  assert.equal(withSearchParam("https://unison.cloud.run/w/ws_1/chat#msg-9", "thread", 4450), "/w/ws_1/chat?thread=4450#msg-9");
+  assert.equal(
+    withSearchParam("https://unison.cloud.run/w/ws_1/chat?thread=4450#msg-9", "thread", null, { clearHash: true }),
+    "/w/ws_1/chat",
+  );
+
+  const participants = [{ id: 1, name: "Alex", emoji: "🦊" }];
+  const now = Date.now();
+  const threadHtml = renderWithTheme(
+    React.createElement(
+      MentionProvider,
+      { participants, items: [], me: participants[0] },
+      React.createElement(Chat, {
+        workspaceId: "ws_1",
+        messages: [
+          { id: 4450, author_id: 1, body: "Thread root", created_at: now - 2000, reactions: [] },
+          { id: 4462, parent_id: 4450, author_id: 1, body: "Thread reply", created_at: now - 1000, reactions: [] },
+        ],
+        activity: [],
+        updateMessages: () => {},
+        newAfter: 0,
+        mention: null,
+        onMentioned: () => {},
+        items: [],
+        participants,
+        me: participants[0],
+        call: () => Promise.resolve([]),
+        onError: () => {},
+        shown: null,
+        requestedThread: { id: 4450, at: now },
+      }),
+    ),
+  );
+  assert.ok(threadHtml.includes('aria-label="Thread #4450"'));
+  assert.ok(threadHtml.includes('aria-label="Copy link to thread #4450"'));
+  assert.ok(threadHtml.includes("Thread reply"));
+
+  const recurringHtml = renderWithTheme(
+    React.createElement(
+      MentionProvider,
+      { participants, items: [], me: participants[0] },
+      React.createElement(Recurring, {
+        workspaceId: "ws_1",
+        schedules: [{ id: 12, workspace_id: "ws_1", title: "Daily standup", body: "", cadence: "daily", next_due_at: now + 3600000 }],
+        setSchedules: () => {},
+        call: () => Promise.resolve(null),
+        onError: () => {},
+      }),
+    ),
+  );
+  assert.ok(recurringHtml.includes("Daily standup"));
+
+  const feedbackHtml = renderWithTheme(
+    React.createElement(
+      MentionProvider,
+      { participants, items: [], me: participants[0] },
+      React.createElement(Feedback, {
+        workspaceId: "ws_1",
+        feedback: [{ id: 9, workspace_id: "ws_1", title: "Fix dark border", body: "Details", kind: "bug", severity: "medium", status: "open", created_by: 1, created_at: now }],
+        setFeedback: () => {},
+        participants,
+        call: () => Promise.resolve(null),
+        onError: () => {},
+      }),
+    ),
+  );
+  assert.ok(feedbackHtml.includes("Fix dark border"));
+
+  const todosHtml = renderWithTheme(
+    React.createElement(
+      MentionProvider,
+      { participants, items: [], me: participants[0] },
+      React.createElement(Todos, {
+        workspaceId: "ws_1",
+        todos: [{ id: 5, workspace_id: "ws_1", title: "Review PR", body: "", assignee_id: 1, status: "open", created_at: now }],
+        setTodos: () => {},
+        items: [],
+        sections: [],
+        participants,
+        me: participants[0],
+        workspace: { id: "ws_1", repos: [] },
+        now,
+        call: () => Promise.resolve(null),
+        onError: () => {},
+      }),
+    ),
+  );
+  assert.ok(todosHtml.includes('id="todo-5"'));
+  assert.ok(todosHtml.includes('aria-label="Copy link to TODO #5"'));
 });

@@ -4,7 +4,7 @@ import { ArtifactTypeIcon, UploadArtifactDialog, formatArtifactSize, withArtifac
 import { STATUS_LABELS, ago, blockerTitle, blockersOf, hoursLeft, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
 import { ActionLine, REACTIONS, Reactions, withDone, withReaction } from "./Chat.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
-import { itemHref, itemLink, messageLink, spaLink } from "./nav.js";
+import { itemHref, itemLink, messageLink, spaLink, threadLink } from "./nav.js";
 import { RecurringMarker } from "./Recurring.jsx";
 import { NewTodoDialog, withTodo } from "./Todos.jsx";
 import Button from "./ui/Button.jsx";
@@ -169,6 +169,7 @@ export function ItemDialog({ item, items = [], sections = [], messages = [], upd
   const path = `/backlog/${num}`;
   const [editing, setEditing] = useState(false);
   const stableParticipants = useStableParticipants(participants);
+  const itemSection = item.section_id ? sections.find((s) => s.id === item.section_id) : null;
   return (
     <Dialog
       title={
@@ -182,7 +183,7 @@ export function ItemDialog({ item, items = [], sections = [], messages = [], upd
       head={
         <>
           <CopyLinkButton
-            href={itemHref(num, workspace?.id || item.workspace_id)}
+            href={itemHref(num, workspace?.id || item.workspace_id, itemSection?.slug)}
             label={`Copy link to #${num}`}
             title="Copy link to item"
           />
@@ -814,7 +815,7 @@ const ThreadEntryRow = memo(function ThreadEntryRow({
           {m.pending ? "sending…" : ago(m.created_at)}
         </span>
         {isChat && (
-          <a className="thread-entry-id" {...messageLink(m.id)} title="Show in chat">
+          <a className="thread-entry-id" {...messageLink(m.id, m.parent_id || undefined)} title="Show in chat">
             #{m.id}
           </a>
         )}
@@ -1110,7 +1111,7 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
             Thread {shown.length > 0 && <span className="muted">({shown.length})</span>}
           </h3>
           {rootMessage && (
-            <a className="item-thread-open-chat" {...messageLink(rootMessage.id)} title="Open this thread in Chat">
+            <a className="item-thread-open-chat" {...threadLink(rootMessage.parent_id || rootMessage.id)} title="Open this thread in Chat">
               <MessagesSquare aria-hidden="true" />
               Open in chat
             </a>

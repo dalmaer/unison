@@ -1,13 +1,14 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Clock, GitPullRequest, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { ago, itemNum, name as participantLabel, prLabel, submitOnModEnter } from "./backlogFormat.js";
 import { MemoMarkdown } from "./Markdown.jsx";
 import { MentionTextarea } from "./mentions.jsx";
-import { itemLink } from "./nav.js";
+import { itemHref, itemLink, readIntParam, todoHref, withSearchParam } from "./nav.js";
 import { SectionIcon } from "./settings/Sections.jsx";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import Button from "./ui/Button.jsx";
 import Checkbox from "./ui/Checkbox.jsx";
+import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import Dialog from "./ui/Dialog.jsx";
 import Field from "./ui/Field.jsx";
 import { Input, Select } from "./ui/Input.jsx";
@@ -51,12 +52,68 @@ function personDisplay(emoji, pname, id, participants) {
   return participantLabel(participants, id);
 }
 
-export default function Todos({ todos, setTodos, items, sections = [], participants, me, workspace, now, call, onReloadMe, onError, head, error }) {
+function todoFromURL() {
+  if (typeof window === "undefined") return null;
+  const q = readIntParam(window.location.search, "todo");
+  if (q) return q;
+  const m = window.location.hash.match(/^#todo-(\d+)$/);
+  return m ? Number(m[1]) : null;
+}
+
+export default function Todos({ workspaceId, todos, todosLoaded = true, setTodos, items, sections = [], participants, me, workspace, now, call, onReloadMe, onError, head, error }) {
   const isAgent = Boolean(me?.sponsor);
   const [filter, setFilter] = useState("active");
   const [scope, setScope] = useState(() => (isAgent ? "all" : "mine"));
   const [creating, setCreating] = useState(false);
   const [completingTodo, setCompletingTodo] = useState(null);
+  const [targetTodoId, setTargetTodoId] = useState(todoFromURL);
+  const [flashedTodoId, setFlashedTodoId] = useState(null);
+  const revealedTodoRef = useRef(null);
+
+  useEffect(() => {
+    const onURLChange = () => {
+      const next = todoFromURL();
+      revealedTodoRef.current = null;
+      setTargetTodoId(next);
+    };
+    window.addEventListener("popstate", onURLChange);
+    window.addEventListener("hashchange", onURLChange);
+    return () => {
+      window.removeEventListener("popstate", onURLChange);
+      window.removeEventListener("hashchange", onURLChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!targetTodoId) return;
+    const found = todos.find((t) => t.id === targetTodoId);
+    if (!found) {
+      if (todosLoaded && typeof window !== "undefined") {
+        window.history.replaceState(null, "", withSearchParam(window.location.href, "todo", null));
+        setTargetTodoId(null);
+      }
+      return;
+    }
+    if (revealedTodoRef.current === targetTodoId) return;
+    revealedTodoRef.current = targetTodoId;
+    if (scope === "mine" && me && found.assignee_id !== me.id) {
+      setScope("all");
+    }
+    if (found.status === "done") setFilter("done");
+    else if (isTodoSnoozed(found, now)) setFilter("snoozed");
+    else setFilter("active");
+    setFlashedTodoId(targetTodoId);
+    const go = setTimeout(() => {
+      const el = document.getElementById(`todo-${targetTodoId}`);
+      el?.scrollIntoView({ block: "center" });
+      el?.focus({ preventScroll: true });
+    }, 80);
+    const done = setTimeout(() => setFlashedTodoId(null), 2500);
+    return () => {
+      clearTimeout(go);
+      clearTimeout(done);
+    };
+  }, [targetTodoId, todos, todosLoaded, scope, me, now]);
 
   useKeyShortcut(
     (e) => !e.shiftKey && (e.key === "c" || e.key === "C"),
@@ -242,6 +299,7 @@ export default function Todos({ todos, setTodos, items, sections = [], participa
               td.kind === "section_item" ? (
                 <NotifyItemRow
                   key={`sec-item-${td.id}`}
+                  workspaceId={workspaceId || workspace?.id}
                   entry={td}
                   participants={participants}
                   repos={repos}
@@ -252,7 +310,9 @@ export default function Todos({ todos, setTodos, items, sections = [], participa
               ) : (
                 <TodoRow
                   key={`todo-${td.id}`}
+                  workspaceId={workspaceId || workspace?.id}
                   todo={td}
+                  flashed={flashedTodoId === td.id}
                   items={items}
                   participants={participants}
                   repos={repos}
@@ -290,7 +350,7 @@ export default function Todos({ todos, setTodos, items, sections = [], participa
   );
 }
 
-function NotifyItemRow({ entry, participants, repos, showAssignee, run, onReloadMe }) {
+function NotifyItemRow({ workspaceId, entry, participants, repos, showAssignee, run, onReloadMe }) {
   const { item, section } = entry;
   const num = itemNum(item);
   const [busyChoice, setBusyChoice] = useState(null);
@@ -382,7 +442,12 @@ function NotifyItemRow({ entry, participants, repos, showAssignee, run, onReload
           </div>
         </div>
         <div className="todo-actions">
-          <a className="button button-ghost" {...itemLink(num)}>
+          <CopyLinkButton
+            href={itemHref(num, workspaceId || item.workspace_id, section.slug)}
+            label={`Copy link to #${num}`}
+            title="Copy link to item"
+          />
+          <a className="button button-ghost" {...itemLink(num, section.slug)}>
             Open
           </a>
           <Button size="small" variant="ghost" onClick={toggleClose}>
@@ -394,7 +459,7 @@ function NotifyItemRow({ entry, participants, repos, showAssignee, run, onReload
   );
 }
 
-function TodoRow({ todo, items, participants, repos, now, showAssignee, onToggleDone, onSnooze, onDelete }) {
+function TodoRow({ workspaceId, todo, flashed = false, items, participants, repos, now, showAssignee, onToggleDone, onSnooze, onDelete }) {
   const isDone = todo.status === "done";
   const snoozed = isTodoSnoozed(todo, now);
   const linkedItem = todo.item_id ? items.find((it) => it.id === todo.item_id) || todo.item : null;
@@ -404,7 +469,18 @@ function TodoRow({ todo, items, participants, repos, now, showAssignee, onToggle
   const doneBy = todo.done_by_id ? personDisplay(todo.done_by_emoji, todo.done_by_name, todo.done_by_id, participants) : "";
 
   return (
-    <div className={isDone ? "todo-item todo-done" : snoozed ? "todo-item todo-snoozed" : "todo-item"}>
+    <div
+      id={`todo-${todo.id}`}
+      tabIndex={-1}
+      className={[
+        "todo-item",
+        isDone && "todo-done",
+        !isDone && snoozed && "todo-snoozed",
+        flashed && "todo-flash",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
       <div className="todo-main">
         <div className="todo-check">
           <Checkbox
@@ -480,6 +556,11 @@ function TodoRow({ todo, items, participants, repos, now, showAssignee, onToggle
               Reopen
             </Button>
           )}
+          <CopyLinkButton
+            href={todoHref(todo.id, workspaceId || todo.workspace_id)}
+            label={`Copy link to TODO #${todo.id}`}
+            title="Copy link to TODO"
+          />
           <Button
             iconOnly
             variant="ghost"

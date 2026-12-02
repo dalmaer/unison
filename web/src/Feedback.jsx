@@ -6,9 +6,10 @@ import { FEEDBACK_KINDS, FEEDBACK_SEVERITIES } from "./FeedbackDialog.jsx";
 import { imagePath } from "./images.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
 import { MentionTextarea } from "./mentions.jsx";
-import { itemLink } from "./nav.js";
+import { feedbackHref, itemLink, readIntParam, withSearchParam } from "./nav.js";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import Button from "./ui/Button.jsx";
+import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import Dialog from "./ui/Dialog.jsx";
 import Field from "./ui/Field.jsx";
 import { Input } from "./ui/Input.jsx";
@@ -90,9 +91,26 @@ function FeedbackScreenshot({ url, alt = "Feedback screenshot" }) {
   );
 }
 
-export default function Feedback({ feedback, setFeedback, participants, call, onError, head, error, onOpenSendFeedback }) {
+function feedbackFromURL() {
+  if (typeof window === "undefined") return null;
+  return readIntParam(window.location.search, "feedback");
+}
+
+export default function Feedback({ workspaceId, feedback, feedbackLoaded = true, setFeedback, participants, call, onError, head, error, onOpenSendFeedback }) {
   const [filter, setFilter] = useState("open");
-  const [openedId, setOpenedId] = useState(null);
+  const [openedId, setOpenedIdState] = useState(feedbackFromURL);
+  const seenFeedback = useRef(null);
+  const setOpenedId = useCallback((next) => {
+    setOpenedIdState(next);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", withSearchParam(window.location.href, "feedback", next));
+    }
+  }, []);
+  useEffect(() => {
+    const onPop = () => setOpenedIdState(feedbackFromURL());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const [moved, setMoved] = useState(null); // { feedback, item }
 
   useKeyShortcut(
@@ -121,8 +139,12 @@ export default function Feedback({ feedback, setFeedback, participants, call, on
   const activeReport = openedId !== null ? feedback.find((f) => f.id === openedId) : null;
 
   useEffect(() => {
-    if (openedId !== null && !activeReport) setOpenedId(null);
-  }, [openedId, activeReport]);
+    if (openedId === null || activeReport) {
+      seenFeedback.current = activeReport ? openedId : null;
+      return;
+    }
+    if (seenFeedback.current === openedId || feedbackLoaded || feedback.length > 0) setOpenedId(null);
+  }, [openedId, activeReport, feedbackLoaded, feedback.length, setOpenedId]);
 
   useEffect(() => {
     if (!moved) return;
@@ -274,6 +296,7 @@ export default function Feedback({ feedback, setFeedback, participants, call, on
       {activeReport && (
         <FeedbackDetailDialog
           key={activeReport.id}
+          workspaceId={workspaceId}
           report={activeReport}
           participants={stableParticipants}
           run={run}
@@ -287,7 +310,7 @@ export default function Feedback({ feedback, setFeedback, participants, call, on
   );
 }
 
-function FeedbackDetailDialog({ report, participants, run, saved, removed, promoted, onClose }) {
+function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, removed, promoted, onClose }) {
   const path = `/feedback/${report.id}`;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -359,11 +382,18 @@ function FeedbackDetailDialog({ report, participants, run, saved, removed, promo
         </>
       }
       head={
-        !editing && (
-          <Button iconOnly variant="ghost" aria-label="Edit feedback report" title="Edit" onClick={() => setEditing(true)}>
-            <Pencil aria-hidden="true" />
-          </Button>
-        )
+        <>
+          <CopyLinkButton
+            href={feedbackHref(report.id, workspaceId || report.workspace_id)}
+            label={`Copy link to feedback ${report.id}`}
+            title="Copy link to feedback"
+          />
+          {!editing && (
+            <Button iconOnly variant="ghost" aria-label="Edit feedback report" title="Edit" onClick={() => setEditing(true)}>
+              <Pencil aria-hidden="true" />
+            </Button>
+          )}
+        </>
       }
       onClose={onClose}
       className="item-dialog feedback-detail-dialog"

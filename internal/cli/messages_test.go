@@ -188,4 +188,26 @@ func TestChatShowCLI(t *testing.T) {
 	if len(older) != len(all)-1 {
 		t.Errorf("chat log --before returned %d messages, want %d", len(older), len(all)-1)
 	}
+
+	// chat thread returns the thread root and its replies, whether called with
+	// the root ID or a reply ID.
+	threadOut := e.ok(agent, "chat", "thread", rootID)
+	if !strings.Contains(threadOut, "[#"+rootID+" ") || !strings.Contains(threadOut, "    ↳ [#"+replyID+" ") {
+		t.Errorf("chat thread %s = %q", rootID, threadOut)
+	}
+	var threadJSON []store.Message
+	if err := json.Unmarshal([]byte(e.ok(agent, "chat", "thread", "#"+replyID, "--json")), &threadJSON); err != nil {
+		t.Fatal(err)
+	}
+	if len(threadJSON) != 2 || strconv.FormatInt(threadJSON[0].ID, 10) != rootID || strconv.FormatInt(threadJSON[1].ID, 10) != replyID {
+		t.Errorf("chat thread #%s --json = %+v", replyID, threadJSON)
+	}
+	if _, errOut, code := e.run(agent, "chat", "thread", "9999"); code == 0 || !strings.Contains(errOut, "not found") {
+		t.Errorf("chat thread missing id: exit %d, stderr %q", code, errOut)
+	}
+	for _, bad := range [][]string{{"chat", "thread"}, {"chat", "thread", "1", "2"}} {
+		if _, _, code := e.run(agent, bad...); code == 0 {
+			t.Errorf("unison %v succeeded, want usage error", bad)
+		}
+	}
 }

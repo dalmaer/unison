@@ -11,7 +11,7 @@ import FeedbackDialog from "./FeedbackDialog.jsx";
 import { GatePage, JoinForm } from "./Gate.jsx";
 import { LinkDialog } from "./Links.jsx";
 import MeDialog from "./MeDialog.jsx";
-import { OPEN_ITEM, SHOW_MESSAGE, spaLink } from "./nav.js";
+import { OPEN_ITEM, OPEN_THREAD, SHOW_MESSAGE, readIntParam, spaLink } from "./nav.js";
 import { notifySupported, useNotifier } from "./notify.js";
 import { PendingReviewList, PendingReviewSetup, usePendingReviews } from "./PendingReview.jsx";
 import { agentStatus } from "./agents.js";
@@ -217,8 +217,10 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const [artifacts, setArtifacts] = useState([]);
   const [webhooks, setWebhooks] = useState([]);
   const [schedules, setSchedules] = useState([]);
+  const [schedulesLoaded, setSchedulesLoaded] = useState(false);
   const [ideas, setIdeas] = useState([]);
   const [feedback, setFeedback] = useState([]);
+  const [feedbackLoaded, setFeedbackLoaded] = useState(false);
   const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
   const [members, setMembers] = useState({ members: [] });
   const [invites, setInvites] = useState([]);
@@ -228,7 +230,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const sectionsNow = useRef(sections);
   sectionsNow.current = sections;
   const screens = useScreens(id, view, sectionSlug, navigate, backlogNow, sectionsNow);
-  const shownMessage = useShownMessage(screens.show);
+  const { shown: shownMessage, thread: requestedThread } = useChatDeepLink(screens.show);
   const { unread, newAfter } = useChatUnread(id, messages, me, view === "chat", call);
   const [mention, setMention] = useState(null); // A name to start a chat message with.
   const [error, setError] = useState("");
@@ -324,7 +326,11 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
         setSectionsLoaded(true);
       }),
     webhooks: () => call("GET", "/webhooks").then(setWebhooks),
-    schedules: () => call("GET", "/schedules").then(setSchedules),
+    schedules: () =>
+      call("GET", "/schedules").then((list) => {
+        setSchedules(list);
+        setSchedulesLoaded(true);
+      }),
     todos: () =>
       call("GET", "/todos?status=all").then((list) => {
         setTodos(list.filter((t) => t.kind !== "section_item"));
@@ -333,7 +339,11 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     artifacts: () => call("GET", "/artifacts").then(setArtifacts),
     // Open and promoted ideas: the board shows both.
     ideas: () => call("GET", "/ideas?status=all").then(setIdeas),
-    feedback: () => call("GET", "/feedback?status=all").then(setFeedback),
+    feedback: () =>
+      call("GET", "/feedback?status=all").then((list) => {
+        setFeedback(list);
+        setFeedbackLoaded(true);
+      }),
     members: () => call("GET", "/members").then(setMembers),
     invites: () => call("GET", "/invites").then(setInvites),
     // "join_first": a member (or, with privacy off, a visitor) who hasn't joined.
@@ -781,6 +791,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
               call={call}
               onError={setError}
               shown={shownMessage}
+              requestedThread={requestedThread}
               hasMoreMessages={hasMoreMessages}
               loadingOlder={loadingOlder}
               onLoadOlder={loadOlderMessages}
@@ -791,7 +802,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
             <Ideas ideas={ideas} setIdeas={setIdeas} participants={stableParticipants} me={me} call={call} onError={setError} head={headExtras} error={errorBar} />
           ) : view === "feedback" ? (
             <Feedback
+              workspaceId={id}
               feedback={feedback}
+              feedbackLoaded={feedbackLoaded}
               setFeedback={setFeedback}
               participants={stableParticipants}
               call={call}
@@ -801,10 +814,12 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
               onOpenSendFeedback={() => setFeedbackDialogOpen(true)}
             />
           ) : view === "recurring" ? (
-            <Recurring schedules={schedules} setSchedules={setSchedules} call={call} onError={setError} head={headExtras} error={errorBar} />
+            <Recurring workspaceId={id} schedules={schedules} schedulesLoaded={schedulesLoaded} setSchedules={setSchedules} call={call} onError={setError} head={headExtras} error={errorBar} />
           ) : view === "todos" ? (
             <Todos
+              workspaceId={id}
               todos={todos}
+              todosLoaded={todosLoaded}
               setTodos={setTodos}
               items={backlog}
               sections={sections}
@@ -1011,39 +1026,82 @@ function messageFromURL() {
   return m ? Number(m[1]) : null;
 }
 
-// useShownMessage is the chat message to scroll to and highlight: from a
-// deep link, or a link elsewhere on the board (messageLink). Showing one
-// goes to the chat screen. `at` makes showing the same message again count.
-function useShownMessage(show) {
+// threadFromURL reads a deep link to a chat thread: ?thread=12.
+function threadFromURL() {
+  if (typeof window === "undefined") return null;
+  return readIntParam(window.location.search, "thread");
+}
+
+function chatRest(threadId, messageId) {
+  const q = threadId ? `?thread=${threadId}` : "";
+  const h = messageId ? `#msg-${messageId}` : "";
+  return q + h;
+}
+
+// useChatDeepLink coordinates chat message (#msg-12 / ?msg=12) and thread
+// (?thread=12) deep links, plus in-app SHOW_MESSAGE and OPEN_THREAD events.
+// Showing either navigates to the chat screen while preserving both thread and
+// message targets when present.
+function useChatDeepLink(show) {
   const [shown, setShown] = useState(() => {
     const id = messageFromURL();
+    return id ? { id, at: Date.now() } : null;
+  });
+  const [thread, setThread] = useState(() => {
+    const id = threadFromURL();
     return id ? { id, at: Date.now() } : null;
   });
   const showRef = useRef(show);
   showRef.current = show;
   useEffect(() => {
-    if (shown) showRef.current("chat", `#msg-${shown.id}`);
+    const initMsg = messageFromURL();
+    const initThread = threadFromURL();
+    if (initMsg || initThread) {
+      const rest = chatRest(initThread, initMsg);
+      const onChatPath = typeof window !== "undefined" && /\/chat\/?$/.test(window.location.pathname);
+      const currentRest = typeof window !== "undefined" ? window.location.search + window.location.hash : "";
+      if (!onChatPath || currentRest !== rest) {
+        showRef.current("chat", rest);
+      }
+    }
     const onShow = (e) => {
-      showRef.current("chat", `#msg-${e.detail}`);
-      setShown({ id: Number(e.detail), at: Date.now() });
+      const detail = e.detail;
+      const id = Number(typeof detail === "object" && detail !== null ? detail.id : detail);
+      const threadId = typeof detail === "object" && detail !== null && detail.threadId ? Number(detail.threadId) : null;
+      if (!id) return;
+      showRef.current("chat", chatRest(threadId, id));
+      if (threadId) setThread({ id: threadId, at: Date.now() });
+      setShown({ id, at: Date.now() });
+    };
+    const onOpenThread = (e) => {
+      const id = Number(e.detail);
+      if (!id) return;
+      showRef.current("chat", chatRest(id, null));
+      setThread({ id, at: Date.now() });
     };
     const onURLChange = () => {
       const id = messageFromURL();
-      if (id) {
-        showRef.current("chat", `#msg-${id}`);
-        setShown({ id, at: Date.now() });
+      const tid = threadFromURL();
+      if (id || tid) {
+        const rest = chatRest(tid, id);
+        const onChatPath = typeof window !== "undefined" && /\/chat\/?$/.test(window.location.pathname);
+        if (!onChatPath) showRef.current("chat", rest);
+        if (tid) setThread({ id: tid, at: Date.now() });
+        if (id) setShown({ id, at: Date.now() });
       }
     };
     window.addEventListener(SHOW_MESSAGE, onShow);
+    window.addEventListener(OPEN_THREAD, onOpenThread);
     window.addEventListener("hashchange", onURLChange);
     window.addEventListener("popstate", onURLChange);
     return () => {
       window.removeEventListener(SHOW_MESSAGE, onShow);
+      window.removeEventListener(OPEN_THREAD, onOpenThread);
       window.removeEventListener("hashchange", onURLChange);
       window.removeEventListener("popstate", onURLChange);
     };
   }, []);
-  return shown;
+  return { shown, thread };
 }
 
 export const SIDEBAR_WIDTH_KEY = "unison.sidebarWidth";
