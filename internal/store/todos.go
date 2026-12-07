@@ -103,6 +103,7 @@ type TodoPatch struct {
 	Title      *string `json:"title"`
 	Body       *string `json:"body"`
 	AssigneeID *int64  `json:"assignee_id"`
+	Assignee   *string `json:"assignee"`
 	ItemID     *int64  `json:"item_id"` // 0 clears the item link
 	PRURL      *string `json:"pr_url"`  // "" clears the PR link
 }
@@ -309,6 +310,15 @@ func (s *Store) CreateTodo(ctx context.Context, actor *Participant, in TodoInput
 	return td, evs, nil
 }
 
+// GetTodo returns a single TODO in wsID by ID, or ErrNotFound.
+func (s *Store) GetTodo(ctx context.Context, wsID string, id int64) (*Todo, error) {
+	td, err := scanTodo(s.db.QueryRowContext(ctx, selectTodos+` WHERE t.workspace_id = ? AND t.id = ?`, wsID, id))
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("todo #%d: %w", id, ErrNotFound)
+	}
+	return td, err
+}
+
 // UpdateTodo updates fields of a TODO and records todo.updated.
 func (s *Store) UpdateTodo(ctx context.Context, actor *Participant, id int64, p TodoPatch) (*Todo, []Event, error) {
 	var td *Todo
@@ -329,8 +339,17 @@ func (s *Store) UpdateTodo(ctx context.Context, actor *Participant, id int64, p 
 			body = strings.TrimSpace(*p.Body)
 		}
 		assigneeID := cur.AssigneeID
+		if p.AssigneeID != nil && p.Assignee != nil {
+			return fmt.Errorf("%w: specify assignee_id or assignee, not both", ErrInvalid)
+		}
 		if p.AssigneeID != nil {
 			assignee, err := resolveHumanAssignee(t, actor.WorkspaceID, *p.AssigneeID, "")
+			if err != nil {
+				return err
+			}
+			assigneeID = assignee.ID
+		} else if p.Assignee != nil {
+			assignee, err := resolveHumanAssignee(t, actor.WorkspaceID, 0, *p.Assignee)
 			if err != nil {
 				return err
 			}
@@ -831,6 +850,40 @@ func (s *Store) OpenTodoPRURLs(ctx context.Context, wsID string) ([]string, erro
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// closeTodosForItem closes any open TODOs linked to a newly closed backlog
+// item and records todo.done for each.
+func closeTodosForItem(t *tx, log *eventLog, actor *Participant, it *Item) error {
+	ids, err := queryInts(t, `SELECT id FROM todos WHERE workspace_id = ? AND item_id = ? AND status = ? ORDER BY id`,
+		it.WorkspaceID, it.ID, TodoStatusOpen)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	note := fmt.Sprintf("Auto-closed: item #%d closed", it.DisplayNumber())
+	var doneBy *int64
+	if actor != nil && actor.ID > 0 {
+		id := actor.ID
+		doneBy = &id
+	}
+	for _, id := range ids {
+		if _, err := t.Exec(`UPDATE todos SET status = ?, done_note = ?, done_by_id = ?, done_at = ?, snoozed_until = NULL WHERE id = ?`,
+			TodoStatusDone, note, doneBy, log.now, id); err != nil {
+			return err
+		}
+		td, err := getTodoTx(t, it.WorkspaceID, id)
+		if err != nil {
+			return err
+		}
+		var actorID int64
+		if actor != nil {
+			actorID = actor.ID
+		}
+		if err := log.add(it.WorkspaceID, "todo.done", actorID, td); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // unlinkTodos clears item_id on TODOs referencing a deleted backlog item and

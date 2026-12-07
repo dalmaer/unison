@@ -277,6 +277,8 @@ func (s *Server) routes() {
 	h("DELETE "+ws+"/messages/{id}/done", s.auth(s.markDone(false)))
 	h("GET "+ws+"/todos", s.listTodos)
 	h("POST "+ws+"/todos", s.auth(s.createTodo))
+	h("GET "+ws+"/todos/{id}", s.getTodo)
+	h("PATCH "+ws+"/todos/{id}", s.auth(s.updateTodo))
 	h("POST "+ws+"/todos/{id}/done", s.auth(s.doneTodo))
 	h("POST "+ws+"/todos/{id}/reopen", s.auth(s.reopenTodo))
 	h("POST "+ws+"/todos/{id}/snooze", s.auth(s.snoozeTodo))

@@ -762,6 +762,9 @@ func (s *Store) AnswerItem(ctx context.Context, actor *Participant, id int64, ch
 			if err := log.add(actor.WorkspaceID, "backlog.closed", actor.ID, updated); err != nil {
 				return err
 			}
+			if err := closeTodosForItem(t, log, actor, updated); err != nil {
+				return err
+			}
 		}
 		out = updated
 		return nil
@@ -990,6 +993,9 @@ func (s *Store) CloseItem(ctx context.Context, actor *Participant, id int64, not
 			return err
 		}
 		if err := linkPRsInNote(t, log, actor, it, it.CloseNote); err != nil {
+			return err
+		}
+		if err := closeTodosForItem(t, log, actor, it); err != nil {
 			return err
 		}
 		ids, err := queuedIDs(t, it.WorkspaceID, it.SectionID)

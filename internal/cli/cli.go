@@ -208,9 +208,12 @@ TODOs (actionable tasks for humans, with 1d/1w snooze):
                                      active (unsnoozed open) TODOs by default;
                                      --all-workspaces lists your TODOs across
                                      every workspace (uses unison login)
+  todo show <id>                     show full TODO details
   todo add <title> --to <Name> [--body B] [--item ID] [--pr URL]
                                      assign a TODO to a human in this workspace
-                                     (PR-linked TODOs auto-close when merged/closed)
+                                     (auto-closes when its linked item or PR closes)
+  todo edit <id> [--title T] [--body B] [--to Name|ID] [--item ID|0] [--pr URL]
+                                     update a TODO's fields (--item 0 or --pr "" unlinks)
   todo done <id> [--note N]          mark done (agents MUST pass --note)
   todo reopen <id>                   reopen a done TODO
   todo snooze <id> (1d | 1w | off)   snooze for 24h or 7d, or unsnooze

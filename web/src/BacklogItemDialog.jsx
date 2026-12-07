@@ -696,6 +696,7 @@ function ItemArtifacts({ item, items, artifacts, setArtifacts, workspaceId, toke
 
 function ItemTodos({ item, items, todos, setTodos, onReloadMe, participants, me, run, onNavigate }) {
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(null);
   const humans = useMemo(() => participants.filter((p) => !p.sponsor && !p.revoked_at), [participants]);
   const linkedTodos = useMemo(() => todos.filter((t) => t.item_id === item.id), [todos, item.id]);
 
@@ -703,6 +704,14 @@ function ItemTodos({ item, items, todos, setTodos, onReloadMe, participants, me,
 
   const create = async (payload) => {
     const td = await run("POST", "/todos", payload);
+    if (!td) return false;
+    setTodos?.((list) => withTodo(list, td));
+    onReloadMe?.();
+    return true;
+  };
+
+  const saveEdit = async (id, patch) => {
+    const td = await run("PATCH", `/todos/${id}`, patch);
     if (!td) return false;
     setTodos?.((list) => withTodo(list, td));
     onReloadMe?.();
@@ -730,6 +739,18 @@ function ItemTodos({ item, items, todos, setTodos, onReloadMe, participants, me,
           </a>
           <span className="chip">{td.assignee_emoji ? `${td.assignee_emoji} ${td.assignee_name}` : name(participants, td.assignee_id)}</span>
           {td.status === "done" && <span className="muted">done{td.done_note ? `: ${td.done_note}` : ""}</span>}
+          {humans.length > 0 && (
+            <Button
+              type="button"
+              iconOnly
+              variant="ghost"
+              aria-label={`Edit TODO #${td.id}`}
+              title="Edit TODO"
+              onClick={() => setEditing(td)}
+            >
+              <Pencil aria-hidden="true" />
+            </Button>
+          )}
         </div>
       ))}
       {adding && (
@@ -742,7 +763,99 @@ function ItemTodos({ item, items, todos, setTodos, onReloadMe, participants, me,
           onCreate={create}
         />
       )}
+      {editing && (
+        <EditTodoDialog
+          todo={editing}
+          humans={humans}
+          items={items.length ? items : [item]}
+          onClose={() => setEditing(null)}
+          onSave={saveEdit}
+        />
+      )}
     </section>
+  );
+}
+
+function EditTodoDialog({ todo, humans = [], items = [], onClose, onSave }) {
+  const initialItemNum = useMemo(() => {
+    if (!todo.item_id) return 0;
+    const match = items.find((it) => it.id === todo.item_id || itemNum(it) === todo.item_number);
+    return match ? itemNum(match) : todo.item_number || todo.item_id;
+  }, [items, todo.item_id, todo.item_number]);
+
+  const [title, setTitle] = useState(todo.title || "");
+  const [assigneeId, setAssigneeId] = useState(todo.assignee_id || humans[0]?.id || 0);
+  const [body, setBody] = useState(todo.body || "");
+  const [itemId, setItemId] = useState(initialItemNum);
+  const [prUrl, setPrUrl] = useState(todo.pr_url || "");
+  const [busy, setBusy] = useState(false);
+
+  const selectableItems = useMemo(() => {
+    const queued = items.filter((it) => it.status !== "done");
+    if (initialItemNum && !queued.some((it) => itemNum(it) === initialItemNum)) {
+      const extra = items.find((it) => itemNum(it) === initialItemNum || it.id === todo.item_id);
+      if (extra) return [extra, ...queued];
+    }
+    return queued;
+  }, [items, initialItemNum, todo.item_id]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!title.trim() || !assigneeId) return;
+    setBusy(true);
+    const ok = await onSave(todo.id, {
+      title,
+      body,
+      assignee_id: Number(assigneeId),
+      item_id: Number(itemId),
+      pr_url: prUrl.trim(),
+    });
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <Dialog title={`Edit TODO #${todo.id}`} onClose={onClose} className="item-dialog">
+      <form className="form item-form" onSubmit={submit} onKeyDown={submitOnModEnter}>
+        <Field label="Title">
+          <Input required data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} />
+        </Field>
+        <Field label="Assignee">
+          <Select required value={assigneeId} onChange={(e) => setAssigneeId(Number(e.target.value))}>
+            {humans.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.emoji} {p.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Details (optional)">
+          <MentionTextarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Context, instructions, or links… (Markdown)" />
+        </Field>
+        <Field label="Linked backlog item (optional)">
+          <Select value={itemId} onChange={(e) => setItemId(Number(e.target.value))}>
+            <option value={0}>None</option>
+            {selectableItems.map((it) => (
+              <option key={it.id} value={itemNum(it)}>
+                #{itemNum(it)} — {it.title}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Linked GitHub PR URL (optional)">
+          <Input type="url" value={prUrl} onChange={(e) => setPrUrl(e.target.value)} placeholder="https://github.com/owner/repo/pull/123" />
+        </Field>
+        <div className="actions-row dialog-actions">
+          <span className="muted dialog-hint">⌘/Ctrl+Enter to save</span>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy || !assigneeId}>
+            Save changes
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

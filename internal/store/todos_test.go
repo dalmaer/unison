@@ -210,3 +210,103 @@ func TestCrossWorkspaceUserTodosAndAutoClose(t *testing.T) {
 		t.Errorf("doneList after AutoClosePRTodos = %+v", doneList)
 	}
 }
+
+func TestTodoGetUpdateAndItemAutoClose(t *testing.T) {
+	f := newActionFixture(t)
+	ctx := context.Background()
+
+	it1, _, err := f.s.AddItem(ctx, f.wren, "Ship billing", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it2, _, err := f.s.AddItemWithOptions(ctx, f.wren, ItemInput{
+		Title:         "Confirm pricing",
+		Choices:       []string{"Free", "Pro"},
+		CloseOnAnswer: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	td, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{Title: "Check Stripe", AssigneeID: f.alex.ID, ItemID: &it1.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.GetTodo(ctx, f.ws.ID, td.ID)
+	if err != nil || got.Title != "Check Stripe" || got.AssigneeID != f.alex.ID {
+		t.Fatalf("GetTodo = %+v, %v", got, err)
+	}
+	if _, err := f.s.GetTodo(ctx, f.ws.ID, 99999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetTodo missing = %v, want ErrNotFound", err)
+	}
+
+	// Reject specifying both assignee and assignee_id, or assigning to an agent.
+	bobName := "Bob"
+	agentName := "Wren"
+	if _, _, err := f.s.UpdateTodo(ctx, f.alex, td.ID, TodoPatch{AssigneeID: &f.bob.ID, Assignee: &bobName}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("both assignee and assignee_id = %v, want ErrInvalid", err)
+	}
+	if _, _, err := f.s.UpdateTodo(ctx, f.alex, td.ID, TodoPatch{Assignee: &agentName}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("reassign to agent = %v, want ErrInvalid", err)
+	}
+
+	newTitle := "Verify Stripe keys"
+	newBody := "Confirm live webhook secret"
+	newPR := "https://github.com/acme/repo/pull/7"
+	updated, evs, err := f.s.UpdateTodo(ctx, f.alex, td.ID, TodoPatch{
+		Title:    &newTitle,
+		Body:     &newBody,
+		Assignee: &bobName,
+		PRURL:    &newPR,
+	})
+	if err != nil || updated.Title != newTitle || updated.Body != newBody || updated.AssigneeID != f.bob.ID || updated.PRURL != newPR {
+		t.Fatalf("UpdateTodo = %+v, %v", updated, err)
+	}
+	if len(evs) != 1 || evs[0].Type != "todo.updated" {
+		t.Errorf("UpdateTodo events = %+v", evs)
+	}
+
+	// Clearing item_id (0) and pr_url ("") unlinks them cleanly.
+	zero := int64(0)
+	empty := ""
+	unlinked, _, err := f.s.UpdateTodo(ctx, f.alex, td.ID, TodoPatch{ItemID: &zero, PRURL: &empty})
+	if err != nil || unlinked.ItemID != nil || unlinked.PRURL != "" {
+		t.Fatalf("UpdateTodo unlink = %+v, %v", unlinked, err)
+	}
+
+	// Re-link to it1, then CloseItem auto-closes open linked TODOs with todo.done event.
+	relinked, _, err := f.s.UpdateTodo(ctx, f.alex, td.ID, TodoPatch{ItemID: &it1.Number})
+	if err != nil || relinked.ItemID == nil || *relinked.ItemID != it1.ID {
+		t.Fatalf("relink = %+v, %v", relinked, err)
+	}
+	_, closeEvs, err := f.s.CloseItem(ctx, f.wren, it1.Number, "shipped")
+	if err != nil {
+		t.Fatalf("CloseItem: %v", err)
+	}
+	sawTodoDone := false
+	for _, ev := range closeEvs {
+		if ev.Type == "todo.done" {
+			sawTodoDone = true
+		}
+	}
+	if !sawTodoDone {
+		t.Errorf("CloseItem events missing todo.done: %+v", closeEvs)
+	}
+	afterClose, err := f.s.GetTodo(ctx, f.ws.ID, td.ID)
+	if err != nil || afterClose.Status != TodoStatusDone || afterClose.DoneNote != "Auto-closed: item #1 closed" {
+		t.Errorf("after CloseItem todo = %+v, %v", afterClose, err)
+	}
+
+	// AnswerItem with close_on_answer also auto-closes open linked TODOs.
+	td2, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{Title: "Pick plan", AssigneeID: f.alex.ID, ItemID: &it2.Number})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.AnswerItem(ctx, f.alex, it2.Number, "Pro"); err != nil {
+		t.Fatalf("AnswerItem: %v", err)
+	}
+	afterAns, err := f.s.GetTodo(ctx, f.ws.ID, td2.ID)
+	if err != nil || afterAns.Status != TodoStatusDone || afterAns.DoneNote != "Auto-closed: item #2 closed" {
+		t.Errorf("after AnswerItem todo = %+v, %v", afterAns, err)
+	}
+}
