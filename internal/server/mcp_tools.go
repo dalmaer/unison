@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/digitalex/unison/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -663,19 +664,23 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 		Name:        "todo",
 		Description: "Manage human TODOs (Actionable): action=list|show|add|edit|done|reopen|snooze|delete.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
-		Workspace     string  `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
-		Action        string  `json:"action" jsonschema:"One of: list, show, add, edit, done, reopen, snooze, delete"`
-		ID            int64   `json:"id,omitempty" jsonschema:"TODO ID (for show, edit, done, reopen, snooze, delete)"`
-		AllWorkspaces bool    `json:"all_workspaces,omitempty" jsonschema:"For list: query /api/me/todos across all workspaces (requires account auth)"`
-		Status        string  `json:"status,omitempty" jsonschema:"Filter for list: active, snoozed, open, done, all"`
-		Assignee      *string `json:"assignee,omitempty" jsonschema:"Filter for list (participant name, ID, or me; with all_workspaces: me or all), or human participant name for add/edit"`
-		Title         *string `json:"title,omitempty" jsonschema:"TODO title (for add, edit)"`
-		Body          *string `json:"body,omitempty" jsonschema:"TODO description (for add, edit)"`
-		AssigneeID    *int64  `json:"assignee_id,omitempty" jsonschema:"Participant ID to assign to (for add, edit)"`
-		ItemID        *int64  `json:"item_id,omitempty" jsonschema:"Linked backlog item ID (for add, edit; 0 clears on edit)"`
-		PRURL         *string `json:"pr_url,omitempty" jsonschema:"Linked GitHub PR URL (for add, edit; empty string clears on edit)"`
-		Note          string  `json:"note,omitempty" jsonschema:"Completion note (required for agents calling done)"`
-		Duration      string  `json:"duration,omitempty" jsonschema:"Snooze duration: 1d, 1w, or off"`
+		Workspace     string             `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
+		Action        string             `json:"action" jsonschema:"One of: list, show, add, edit, done, reopen, snooze, delete"`
+		ID            int64              `json:"id,omitempty" jsonschema:"TODO ID (for show, edit, done, reopen, snooze, delete)"`
+		AllWorkspaces bool               `json:"all_workspaces,omitempty" jsonschema:"For list: query /api/me/todos across all workspaces (requires account auth)"`
+		Status        string             `json:"status,omitempty" jsonschema:"Filter for list: active, snoozed, open, done, all"`
+		Assignee      *string            `json:"assignee,omitempty" jsonschema:"Filter for list (participant name, ID, or me; with all_workspaces: me or all), or human participant name for add/edit"`
+		Title         *string            `json:"title,omitempty" jsonschema:"TODO title (for add, edit)"`
+		Body          *string            `json:"body,omitempty" jsonschema:"TODO description (for add, edit)"`
+		AssigneeID    *int64             `json:"assignee_id,omitempty" jsonschema:"Participant ID to assign to (for add, edit)"`
+		ItemID        *int64             `json:"item_id,omitempty" jsonschema:"Linked backlog item ID (for add, edit; 0 clears on edit)"`
+		PRURL         *string            `json:"pr_url,omitempty" jsonschema:"Linked GitHub PR URL (for add, edit; empty string clears on edit)"`
+		Options       []store.TodoOption `json:"options,omitempty" jsonschema:"Decision options (2-12, for add)"`
+		AllowOther    bool               `json:"allow_other,omitempty" jsonschema:"Allow custom free-text Other choice (for add with options)"`
+		ChoiceID      string             `json:"choice_id,omitempty" jsonschema:"Chosen option ID (for done on decision TODOs)"`
+		Other         string             `json:"other,omitempty" jsonschema:"Custom Other choice text (for done when allow_other is true)"`
+		Note          string             `json:"note,omitempty" jsonschema:"Completion note (required for agents calling done)"`
+		Duration      string             `json:"duration,omitempty" jsonschema:"Snooze duration: 1d, 1w, or off"`
 	}) (*mcp.CallToolResult, any, error) {
 		if (in.Action == "" || in.Action == "list") && in.AllWorkspaces {
 			path := "/api/me/todos"
@@ -713,10 +718,12 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 			return s.mcpCallJSON(ctx, http.MethodGet, fmt.Sprintf("%s/%d", base, in.ID), nil)
 		case "add":
 			body := map[string]any{
-				"title":   deref(in.Title),
-				"body":    deref(in.Body),
-				"item_id": in.ItemID,
-				"pr_url":  deref(in.PRURL),
+				"title":       deref(in.Title),
+				"body":        deref(in.Body),
+				"item_id":     in.ItemID,
+				"pr_url":      deref(in.PRURL),
+				"options":     in.Options,
+				"allow_other": in.AllowOther,
 			}
 			if in.AssigneeID != nil {
 				body["assignee_id"] = *in.AssigneeID
@@ -747,7 +754,11 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 			}
 			return s.mcpCallJSON(ctx, http.MethodPatch, fmt.Sprintf("%s/%d", base, in.ID), patch)
 		case "done":
-			return s.mcpCallJSON(ctx, http.MethodPost, fmt.Sprintf("%s/%d/done", base, in.ID), map[string]any{"note": in.Note})
+			return s.mcpCallJSON(ctx, http.MethodPost, fmt.Sprintf("%s/%d/done", base, in.ID), map[string]any{
+				"choice_id": in.ChoiceID,
+				"other":     in.Other,
+				"note":      in.Note,
+			})
 		case "reopen":
 			return s.mcpCallJSON(ctx, http.MethodPost, fmt.Sprintf("%s/%d/reopen", base, in.ID), nil)
 		case "snooze":

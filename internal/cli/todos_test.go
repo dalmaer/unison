@@ -167,6 +167,33 @@ func TestTodosCLI(t *testing.T) {
 		t.Errorf("todo show after item close = %q", closed)
 	}
 
+	// Structured decision TODO via CLI (`--option`, `--recommend`, `--allow-other`, `--pick`, `--other`).
+	decOut := e.ok(agent, "todo", "add", "Approve release track", "--to", "Alex",
+		"--option", "beta:Beta channel:Staged rollout",
+		"--option", "stable:Stable channel",
+		"--recommend", "beta",
+		"--allow-other",
+	)
+	if !strings.Contains(decOut, "(recommended)") || !strings.Contains(decOut, "allow-other") {
+		t.Fatalf("decision todo add = %q", decOut)
+	}
+	decID := regexp.MustCompile(`TODO #(\d+)`).FindStringSubmatch(decOut)[1]
+	if _, errOut, code := e.run(human1, "todo", "done", decID); code == 0 || !strings.Contains(errOut, "option") {
+		t.Errorf("done without --pick = exit %d, stderr %q", code, errOut)
+	}
+	picked := e.ok(human1, "todo", "done", decID, "--pick", "beta", "--note", "Looks good")
+	if !strings.Contains(picked, "Decision  Beta channel (beta)") {
+		t.Errorf("done --pick = %q", picked)
+	}
+	e.ok(human1, "todo", "reopen", decID)
+	custom := e.ok(human1, "todo", "done", decID, "--other", "Hold until Friday")
+	if !strings.Contains(custom, "Decision  Hold until Friday (other)") {
+		t.Errorf("done --other = %q", custom)
+	}
+	if _, errOut, code := e.run(agent, "todo", "add", "Bad rec", "--to", "Alex", "--option", "a:A", "--option", "b:B", "--recommend", "z"); code != 1 || !strings.Contains(errOut, "recommend") {
+		t.Errorf("bad --recommend = exit %d, stderr %q", code, errOut)
+	}
+
 	// Delete TODO.
 	if delOut := e.ok(human1, "todo", "delete", id1); !strings.Contains(delOut, "Deleted TODO #"+id1) {
 		t.Errorf("todo delete = %q", delOut)

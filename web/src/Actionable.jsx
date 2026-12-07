@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, Clock, GitPullRequest, ListTodo, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, CircleCheck, Clock, GitPullRequest, ListTodo, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { PageUnloadingError, api, workspaceApi } from "./api.js";
 import { ago, itemNum, name as participantLabel, prLabel, submitOnModEnter } from "./backlogFormat.js";
 import {
   actionableKey,
+  buildTodoOptionPayload,
   emptyActionableMessage,
   isTodoActive,
   isTodoMine,
@@ -293,6 +294,13 @@ export default function Actionable({
     return true;
   };
 
+  const handleDecide = async (td, payload) => {
+    const done = await runForEntry(td, "POST", `/todos/${td.id}/done`, payload);
+    if (!done) return false;
+    applyTodoUpdate(td, done);
+    return true;
+  };
+
   const handleSnooze = async (td, duration) => {
     const updated = await runForEntry(td, "POST", `/todos/${td.id}/snooze`, { duration });
     if (updated) applyTodoUpdate(td, updated);
@@ -379,7 +387,9 @@ export default function Actionable({
         me={me}
         repos={repos}
         now={now}
+        isAgent={isAgent}
         onToggleDone={handleToggleDone}
+        onDecide={handleDecide}
         onSnooze={handleSnooze}
         onDelete={handleDelete}
       />
@@ -718,12 +728,15 @@ function TodoRow({
   me,
   repos,
   now,
+  isAgent,
   onToggleDone,
+  onDecide,
   onSnooze,
   onDelete,
 }) {
   const isDone = todo.status === "done";
   const snoozed = isTodoSnoozed(todo, now);
+  const hasOptions = Boolean(todo.options?.length > 0);
   const sameWorkspace = !currentWorkspaceId || !todo.workspace_id || todo.workspace_id === currentWorkspaceId;
   const people = sameWorkspace ? participants : [];
   const linkedItem = todo.item_id ? (sameWorkspace ? items.find((it) => it.id === todo.item_id) : null) || todo.item : null;
@@ -742,13 +755,15 @@ function TodoRow({
       className={["todo-item", isDone && "todo-done", !isDone && snoozed && "todo-snoozed"].filter(Boolean).join(" ")}
     >
       <div className="todo-main">
-        <div className="todo-check">
-          <Checkbox
-            checked={isDone}
-            onChange={() => onToggleDone(todo)}
-            aria-label={isDone ? `Reopen TODO #${todo.id}: ${todo.title}` : `Mark TODO #${todo.id} done: ${todo.title}`}
-          />
-        </div>
+        {!hasOptions && (
+          <div className="todo-check">
+            <Checkbox
+              checked={isDone}
+              onChange={() => onToggleDone(todo)}
+              aria-label={isDone ? `Reopen TODO #${todo.id}: ${todo.title}` : `Mark TODO #${todo.id} done: ${todo.title}`}
+            />
+          </div>
+        )}
         <div className="todo-content">
           <div className="todo-head-row">
             <span className="item-id">#{todo.id}</span>
@@ -795,6 +810,15 @@ function TodoRow({
               <MemoMarkdown text={todo.body} />
             </div>
           )}
+          {hasOptions && (
+            <DecisionCard
+              todo={todo}
+              doneBy={doneBy}
+              isAgent={isAgent}
+              onConfirm={(payload) => onDecide(todo, payload)}
+              onReopen={() => onToggleDone(todo)}
+            />
+          )}
           <div className="todo-sub">
             {isDone ? (
               <>
@@ -802,7 +826,7 @@ function TodoRow({
                   done {todo.done_at ? ago(todo.done_at) : ""}
                   {doneBy ? ` by ${doneBy}` : ""}
                 </span>
-                {todo.done_note && <span className="todo-done-note">— {todo.done_note}</span>}
+                {!hasOptions && todo.done_note && <span className="todo-done-note">— {todo.done_note}</span>}
               </>
             ) : (
               <span>
@@ -823,21 +847,25 @@ function TodoRow({
               ) : (
                 <SnoozeMenu onSnooze={(dur) => onSnooze(todo, dur)} />
               )}
-              <Button
-                size="small"
-                variant="secondary"
-                onClick={() => onToggleDone(todo, { promptNote: true })}
-                aria-haspopup="dialog"
-              >
-                <Check aria-hidden="true" />
-                Mark done
-              </Button>
+              {!hasOptions && (
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => onToggleDone(todo, { promptNote: true })}
+                  aria-haspopup="dialog"
+                >
+                  <Check aria-hidden="true" />
+                  Mark done
+                </Button>
+              )}
             </>
           ) : (
-            <Button size="small" variant="ghost" onClick={() => onToggleDone(todo)} title="Reopen TODO">
-              <RotateCcw aria-hidden="true" />
-              Reopen
-            </Button>
+            !hasOptions && (
+              <Button size="small" variant="ghost" onClick={() => onToggleDone(todo)} title="Reopen TODO">
+                <RotateCcw aria-hidden="true" />
+                Reopen
+              </Button>
+            )
           )}
           <Button
             iconOnly
@@ -850,6 +878,151 @@ function TodoRow({
             <Trash2 aria-hidden="true" />
           </Button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+const OTHER_CHOICE = "__other__";
+
+export function DecisionCard({ todo, doneBy = "", isAgent = false, onConfirm, onReopen }) {
+  const options = todo.options || [];
+  const [selected, setSelected] = useState("");
+  const [otherText, setOtherText] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (todo.status === "done") {
+    const label = todo.decision?.label || todo.done_note || "Done";
+    const resolvedNote = todo.done_note || todo.decision?.note || "";
+    return (
+      <div className="decision-card" data-decision-todo={todo.id}>
+        <div className="decision-resolved">
+          <CircleCheck aria-hidden="true" className="decision-resolved-icon" />
+          <div className="decision-resolved-text">
+            <span>
+              {doneBy ? `Decided by ${doneBy}: ` : "Decided: "}
+              <strong>{label}</strong>
+            </span>
+            {resolvedNote && resolvedNote !== label && <span className="decision-resolved-note">{resolvedNote}</span>}
+          </div>
+          <Button
+            size="small"
+            variant="ghost"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await onReopen();
+              setBusy(false);
+            }}
+          >
+            <RotateCcw aria-hidden="true" />
+            Reopen
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const canSubmit =
+    !busy &&
+    selected !== "" &&
+    (selected !== OTHER_CHOICE || otherText.trim() !== "") &&
+    (!isAgent || note.trim() !== "");
+
+  const confirm = async () => {
+    if (!canSubmit) return;
+    setBusy(true);
+    const payload =
+      selected === OTHER_CHOICE
+        ? { other: otherText.trim(), note: note.trim() }
+        : { choice_id: selected, note: note.trim() };
+    await onConfirm(payload);
+    setBusy(false);
+  };
+
+  const isBinary = options.length === 2;
+  return (
+    <div className="decision-card" data-decision-todo={todo.id}>
+      {isBinary ? (
+        <div className="decision-binary" role="radiogroup" aria-label={todo.title}>
+          {options.map((opt) => {
+            const active = selected === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={active ? "decision-option decision-option-selected" : "decision-option"}
+                onClick={() => setSelected(opt.id)}
+              >
+                <span className="decision-option-head">
+                  <span className="decision-option-label">{opt.label}</span>
+                  {opt.recommended && <span className="chip todo-assignee-mine">Recommended</span>}
+                </span>
+                {opt.description && <span className="decision-option-desc">{opt.description}</span>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="decision-list" role="radiogroup" aria-label={todo.title}>
+          {options.map((opt) => {
+            const active = selected === opt.id;
+            return (
+              <label key={opt.id} className={active ? "decision-radio decision-radio-selected" : "decision-radio"}>
+                <input
+                  type="radio"
+                  name={`decision-${todo.workspace_id || "ws"}-${todo.id}`}
+                  checked={active}
+                  onChange={() => setSelected(opt.id)}
+                />
+                <span className="decision-option-body">
+                  <span className="decision-option-head">
+                    <span className="decision-option-label">{opt.label}</span>
+                    {opt.recommended && <span className="chip todo-assignee-mine">Recommended</span>}
+                  </span>
+                  {opt.description && <span className="decision-option-desc">{opt.description}</span>}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+      {todo.allow_other && (
+        <div className={selected === OTHER_CHOICE ? "decision-other decision-radio-selected" : "decision-other"}>
+          <label className="decision-other-toggle">
+            <input
+              type="radio"
+              name={`decision-${todo.workspace_id || "ws"}-${todo.id}`}
+              checked={selected === OTHER_CHOICE}
+              onChange={() => setSelected(OTHER_CHOICE)}
+            />
+            <span className="decision-option-label">Other…</span>
+          </label>
+          {selected === OTHER_CHOICE && (
+            <Input
+              value={otherText}
+              onChange={(e) => setOtherText(e.target.value)}
+              placeholder="Specify your choice…"
+              aria-label="Other choice"
+            />
+          )}
+        </div>
+      )}
+      <div className="decision-actions">
+        <Input
+          className="decision-note-input"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={isAgent ? "Note (required for agents)…" : "Optional note…"}
+          aria-label="Decision note"
+        />
+        <Button size="small" variant="primary" disabled={!canSubmit} onClick={confirm}>
+          <Check aria-hidden="true" />
+          Confirm
+        </Button>
       </div>
     </div>
   );
@@ -873,7 +1046,12 @@ export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, o
   const [body, setBody] = useState(initial?.body || "");
   const [itemId, setItemId] = useState(initialItemNum);
   const [prUrl, setPrUrl] = useState(initial?.pr_url || "");
+  const [optionRows, setOptionRows] = useState([]);
+  const [allowOther, setAllowOther] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const builtOptions = useMemo(() => buildTodoOptionPayload(optionRows), [optionRows]);
+  const invalidOptionCount = optionRows.length > 0 && builtOptions.length === 1;
 
   const selectableItems = useMemo(() => {
     const queued = items.filter((it) => it.status !== "done");
@@ -886,16 +1064,47 @@ export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, o
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!title.trim() || !assigneeId) return;
+    if (!title.trim() || !assigneeId || invalidOptionCount) return;
     setBusy(true);
     const payload = { title, assignee_id: Number(assigneeId) };
     if (body.trim()) payload.body = body;
     if (itemId > 0) payload.item_id = Number(itemId);
     if (prUrl.trim()) payload.pr_url = prUrl.trim();
+    if (builtOptions.length >= 2) {
+      payload.options = builtOptions;
+      if (allowOther) payload.allow_other = true;
+    }
     const ok = await onCreate(payload);
     setBusy(false);
     if (ok) onClose();
   };
+
+  const updateOptionRow = (idx, patch) =>
+    setOptionRows((rows) =>
+      rows.map((r, i) => {
+        if (patch.recommended) return i === idx ? { ...r, ...patch } : { ...r, recommended: false };
+        return i === idx ? { ...r, ...patch } : r;
+      }),
+    );
+
+  const addOptionRow = () =>
+    setOptionRows((rows) =>
+      rows.length === 0
+        ? [
+            { label: "", description: "", recommended: false },
+            { label: "", description: "", recommended: false },
+          ]
+        : rows.length < 12
+          ? [...rows, { label: "", description: "", recommended: false }]
+          : rows,
+    );
+
+  const removeOptionRow = (idx) =>
+    setOptionRows((rows) => {
+      const next = rows.filter((_, i) => i !== idx);
+      if (next.length === 0) setAllowOther(false);
+      return next;
+    });
 
   return (
     <Dialog title="New TODO" onClose={onClose} className="item-dialog">
@@ -944,6 +1153,63 @@ export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, o
             placeholder="https://github.com/owner/repo/pull/123"
           />
         </Field>
+        <div className="todo-options-editor">
+          <div className="detail-section-head">
+            <span className="field-label">Decision options (optional)</span>
+            {optionRows.length < 12 && (
+              <Button type="button" size="small" variant="ghost" onClick={addOptionRow}>
+                <Plus aria-hidden="true" />
+                {optionRows.length === 0 ? "Add choices" : "Add option"}
+              </Button>
+            )}
+          </div>
+          {optionRows.map((row, idx) => (
+            <div key={idx} className="todo-option-edit-row">
+              <Input
+                value={row.label}
+                onChange={(e) => updateOptionRow(idx, { label: e.target.value })}
+                placeholder={`Option ${idx + 1} label`}
+                aria-label={`Option ${idx + 1} label`}
+              />
+              <Input
+                value={row.description}
+                onChange={(e) => updateOptionRow(idx, { description: e.target.value })}
+                placeholder="Description (optional)"
+                aria-label={`Option ${idx + 1} description`}
+              />
+              <Button
+                type="button"
+                size="small"
+                variant={row.recommended ? "secondary" : "ghost"}
+                aria-pressed={row.recommended}
+                title="Mark recommended"
+                onClick={() => updateOptionRow(idx, { recommended: !row.recommended })}
+              >
+                Rec
+              </Button>
+              <Button
+                type="button"
+                iconOnly
+                variant="ghost"
+                aria-label={`Remove option ${idx + 1}`}
+                onClick={() => removeOptionRow(idx)}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            </div>
+          ))}
+          {optionRows.length > 0 && (
+            <label className="todo-allow-other-row">
+              <Checkbox checked={allowOther} onChange={(v) => setAllowOther(Boolean(v))} />
+              <span>Allow free-text &ldquo;Other…&rdquo; choice</span>
+            </label>
+          )}
+          {invalidOptionCount && (
+            <p className="field-error" role="alert">
+              Add at least 2 options (or clear choices to create a plain TODO).
+            </p>
+          )}
+        </div>
         <p className="muted field-description">
           PR-linked TODOs close automatically when the pull request is merged or closed.
         </p>
@@ -952,7 +1218,7 @@ export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, o
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={busy || !assigneeId}>
+          <Button type="submit" variant="primary" disabled={busy || !assigneeId || invalidOptionCount}>
             Create TODO
           </Button>
         </div>

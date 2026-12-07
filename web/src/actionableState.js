@@ -138,6 +138,7 @@ export function mergeUserTodo(prev, updated, me) {
     workspace_name: updated.workspace_name || prev.workspace_name,
     mine,
     snoozed_until: updated.snoozed_until ?? null,
+    decision: updated.status === "done" ? (updated.decision ?? null) : null,
     done_by_name:
       updated.status !== "done"
         ? ""
@@ -196,6 +197,33 @@ export function emptyActionableMessage(scope, filter) {
       : "Nothing waiting on anyone across your projects.";
   }
   return filter === "mine" ? "Nothing waiting on you." : "Nothing waiting on anyone.";
+}
+
+export function buildTodoOptionPayload(rows = []) {
+  const used = new Set(["other", "__other__"]);
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const label = String(rows[i]?.label || "").trim();
+    if (!label) continue;
+    const description = String(rows[i]?.description || "").trim();
+    let base = label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    if (!base) base = `option-${out.length + 1}`;
+    let id = base;
+    let suffix = 2;
+    while (used.has(id.toLowerCase())) {
+      id = `${base}-${suffix++}`;
+    }
+    used.add(id.toLowerCase());
+    const opt = { id, label };
+    if (description) opt.description = description;
+    if (rows[i]?.recommended) opt.recommended = true;
+    out.push(opt);
+  }
+  return out;
 }
 
 export function readProjectScope(userId, storage = typeof localStorage !== "undefined" ? localStorage : null) {

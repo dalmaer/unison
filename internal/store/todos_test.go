@@ -352,3 +352,106 @@ func TestTodoGetUpdateAndItemAutoClose(t *testing.T) {
 		t.Errorf("after AnswerItem todo = %+v, %v", afterAns, err)
 	}
 }
+
+func TestTodoDecisionOptionsLifecycle(t *testing.T) {
+	f := newActionFixture(t)
+	ctx := context.Background()
+
+	// Validation on CreateTodo options.
+	if _, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{Title: "Other only", AssigneeID: f.alex.ID, AllowOther: true}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("allow_other without options = %v, want ErrInvalid", err)
+	}
+	if _, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{
+		Title: "One option", AssigneeID: f.alex.ID,
+		Options: []TodoOption{{ID: "only", Label: "Only"}},
+	}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("single option = %v, want ErrInvalid", err)
+	}
+	if _, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{
+		Title: "Dup id", AssigneeID: f.alex.ID,
+		Options: []TodoOption{{ID: "a", Label: "A"}, {ID: "A", Label: "A2"}},
+	}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("duplicate option id = %v, want ErrInvalid", err)
+	}
+	if _, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{
+		Title: "Reserved id", AssigneeID: f.alex.ID,
+		Options: []TodoOption{{ID: "other", Label: "Other"}, {ID: "b", Label: "B"}},
+	}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("reserved option id = %v, want ErrInvalid", err)
+	}
+
+	plain, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{Title: "Plain todo", AssigneeID: f.alex.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.DoneTodoWith(ctx, f.alex, plain.ID, TodoDoneInput{ChoiceID: "a"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("choice_id on plain todo = %v, want ErrInvalid", err)
+	}
+
+	td, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{
+		Title:      "Choose rollout",
+		AssigneeID: f.alex.ID,
+		Options: []TodoOption{
+			{ID: "canary", Label: "Canary 10%", Description: "Safer", Recommended: true},
+			{ID: "full", Label: "Full 100%"},
+		},
+		AllowOther: true,
+	})
+	if err != nil || len(td.Options) != 2 || !td.AllowOther || !td.Options[0].Recommended {
+		t.Fatalf("CreateTodo decision = %+v, %v", td, err)
+	}
+
+	// Cross-workspace ListUserTodos preserves options.
+	userList, err := f.s.ListUserTodos(ctx, f.alex.UserID, TodoFilterActive, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundOpts := false
+	for _, ut := range userList {
+		if ut.ID == td.ID && len(ut.Options) == 2 && ut.AllowOther {
+			foundOpts = true
+		}
+	}
+	if !foundOpts {
+		t.Errorf("ListUserTodos missing decision options: %+v", userList)
+	}
+
+	// Done requires choosing an option (and not both choice_id and other).
+	if _, _, err := f.s.DoneTodo(ctx, f.alex, td.ID, ""); !errors.Is(err, ErrInvalid) {
+		t.Errorf("done without choice = %v, want ErrInvalid", err)
+	}
+	if _, _, err := f.s.DoneTodoWith(ctx, f.alex, td.ID, TodoDoneInput{ChoiceID: "canary", Other: "custom"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("done with both choice_id and other = %v, want ErrInvalid", err)
+	}
+	if _, _, err := f.s.DoneTodoWith(ctx, f.alex, td.ID, TodoDoneInput{ChoiceID: "nope"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("done with invalid choice_id = %v, want ErrInvalid", err)
+	}
+
+	// Pick an option (case-insensitive id match).
+	decided, _, err := f.s.DoneTodoWith(ctx, f.alex, td.ID, TodoDoneInput{ChoiceID: "CANARY", Note: "watch error rate"})
+	if err != nil || decided.Decision == nil || decided.Decision.ChoiceID != "canary" || decided.Decision.Label != "Canary 10%" || decided.DoneNote != "watch error rate" {
+		t.Fatalf("DoneTodoWith pick = %+v, %v", decided, err)
+	}
+
+	// Reopen clears recorded decision; custom Other works when allow_other=true.
+	reopened, _, err := f.s.ReopenTodo(ctx, f.alex, td.ID)
+	if err != nil || reopened.Decision != nil {
+		t.Fatalf("ReopenTodo should clear decision: %+v, %v", reopened, err)
+	}
+	otherDone, _, err := f.s.DoneTodoWith(ctx, f.alex, td.ID, TodoDoneInput{Other: "Pause until Monday"})
+	if err != nil || otherDone.Decision == nil || otherDone.Decision.ChoiceID != "other" || otherDone.Decision.Label != "Pause until Monday" {
+		t.Fatalf("DoneTodoWith other = %+v, %v", otherDone, err)
+	}
+
+	// Strict decision TODO (allow_other=false) rejects custom Other.
+	strict, _, err := f.s.CreateTodo(ctx, f.wren, TodoInput{
+		Title: "Strict", AssigneeID: f.alex.ID,
+		Options: []TodoOption{{ID: "yes", Label: "Yes"}, {ID: "no", Label: "No"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.DoneTodoWith(ctx, f.alex, strict.ID, TodoDoneInput{Other: "maybe"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("other when allow_other=false = %v, want ErrInvalid", err)
+	}
+}

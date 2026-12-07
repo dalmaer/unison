@@ -271,6 +271,25 @@ function WorkspaceDock({ account, workspaces, workspacesError, showLists, naviga
                           </Button>
                         )}
                       </>
+                    ) : td.options?.length > 0 ? (
+                      <>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          title="Choose an option in Actionable"
+                          onClick={() => navigate(targetHref)}
+                        >
+                          Decide
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="ghost"
+                          title="Snooze for 1 day"
+                          onClick={() => snoozeTodo(td, "1d")}
+                        >
+                          1d
+                        </Button>
+                      </>
                     ) : (
                       <>
                         <Button

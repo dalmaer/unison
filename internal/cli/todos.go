@@ -234,18 +234,60 @@ func (a *app) todoEdit(args []string) error {
 	return nil
 }
 
+func parseTodoOption(raw string) (store.TodoOption, error) {
+	parts := strings.SplitN(raw, ":", 3)
+	if len(parts) < 2 {
+		return store.TodoOption{}, fmt.Errorf("option %q must be id:Label[:Description]", raw)
+	}
+	opt := store.TodoOption{
+		ID:    strings.TrimSpace(parts[0]),
+		Label: strings.TrimSpace(parts[1]),
+	}
+	if len(parts) == 3 {
+		opt.Description = strings.TrimSpace(parts[2])
+	}
+	if opt.ID == "" || opt.Label == "" {
+		return store.TodoOption{}, fmt.Errorf("option %q needs non-empty id and label", raw)
+	}
+	return opt, nil
+}
+
 func (a *app) todoAdd(args []string) error {
 	fs := flag.NewFlagSet("todo add", flag.ContinueOnError)
 	to := fs.String("to", "", "human participant name to assign to (required)")
 	body := fs.String("body", "", "optional details (Markdown)")
 	item := fs.String("item", "", "optional backlog item ID to link")
 	pr := fs.String("pr", "", "optional GitHub PR URL to link")
+	recommend := fs.String("recommend", "", "id of the recommended --option")
+	allowOther := fs.Bool("allow-other", false, "allow a free-text Other choice")
+	var options []store.TodoOption
+	fs.Func("option", "decision choice as id:Label[:Description] (repeatable)", func(v string) error {
+		opt, err := parseTodoOption(v)
+		if err != nil {
+			return err
+		}
+		options = append(options, opt)
+		return nil
+	})
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) == 0 || strings.TrimSpace(*to) == "" {
-		return fmt.Errorf("%w: todo add <title> --to <Name> [--body B] [--item ID] [--pr URL]", errUsage)
+		return fmt.Errorf("%w: todo add <title> --to <Name> [--body B] [--item ID] [--pr URL] [--option id:Label[:Desc]]... [--recommend id] [--allow-other]", errUsage)
+	}
+	if *recommend != "" {
+		found := false
+		for i := range options {
+			if strings.EqualFold(options[i].ID, strings.TrimSpace(*recommend)) {
+				options[i].Recommended = true
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("%w: --recommend %q does not match any --option id", errUsage, *recommend)
+		}
 	}
 	req := map[string]any{
 		"title":    strings.Join(pos, " "),
@@ -264,6 +306,12 @@ func (a *app) todoAdd(args []string) error {
 	if *pr != "" {
 		req["pr_url"] = *pr
 	}
+	if len(options) > 0 {
+		req["options"] = options
+	}
+	if *allowOther {
+		req["allow_other"] = true
+	}
 	var td store.Todo
 	if ok, err := a.call("POST", "/todos", req, &td, true); !ok {
 		return err
@@ -275,12 +323,17 @@ func (a *app) todoAdd(args []string) error {
 func (a *app) todoDone(args []string) error {
 	fs := flag.NewFlagSet("todo done", flag.ContinueOnError)
 	note := fs.String("note", "", "completion note (required for agents)")
+	pick := fs.String("pick", "", "chosen option id (required for decision TODOs)")
+	other := fs.String("other", "", "custom choice text (when allow_other is set)")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return fmt.Errorf("%w: todo done <id> [--note N]", errUsage)
+		return fmt.Errorf("%w: todo done <id> [--pick ID | --other TEXT] [--note N]", errUsage)
+	}
+	if strings.TrimSpace(*pick) != "" && strings.TrimSpace(*other) != "" {
+		return fmt.Errorf("%w: --pick and --other cannot be combined", errUsage)
 	}
 	id, err := parseID(pos[0])
 	if err != nil {
@@ -289,8 +342,13 @@ func (a *app) todoDone(args []string) error {
 	if strings.TrimSpace(*note) == "" && a.cfg != nil && a.cfg.Agent && (a.token == "" || a.token == a.cfg.Token) {
 		return fmt.Errorf("%w: agents must provide --note \"...\" when marking a TODO done", errUsage)
 	}
+	payload := store.TodoDoneInput{
+		ChoiceID: strings.TrimSpace(*pick),
+		Other:    strings.TrimSpace(*other),
+		Note:     *note,
+	}
 	var td store.Todo
-	if ok, err := a.call("POST", fmt.Sprintf("/todos/%d/done", id), map[string]string{"note": *note}, &td, true); !ok {
+	if ok, err := a.call("POST", fmt.Sprintf("/todos/%d/done", id), payload, &td, true); !ok {
 		return err
 	}
 	a.printTodoDetail(&td)
@@ -413,8 +471,19 @@ func todoLine(td *store.Todo) string {
 		} else if len(td.Choices) > 0 {
 			extras = append(extras, fmt.Sprintf("[choices: %s]", strings.Join(td.Choices, " | ")))
 		}
-	} else if td.ItemID != nil {
-		extras = append(extras, fmt.Sprintf("[item #%d]", todoItemNum(td)))
+	} else {
+		if td.ItemID != nil {
+			extras = append(extras, fmt.Sprintf("[item #%d]", todoItemNum(td)))
+		}
+		if td.Decision != nil {
+			extras = append(extras, fmt.Sprintf("[decision: %s]", td.Decision.Label))
+		} else if len(td.Options) > 0 {
+			ids := make([]string, len(td.Options))
+			for i, o := range td.Options {
+				ids[i] = o.ID
+			}
+			extras = append(extras, fmt.Sprintf("[options: %s]", strings.Join(ids, " | ")))
+		}
 	}
 	if td.PRURL != "" {
 		extras = append(extras, td.PRURL)
@@ -442,6 +511,27 @@ func (a *app) printTodoDetail(td *store.Todo) {
 	}
 	if td.PRURL != "" {
 		a.printf("PR        %s\n", td.PRURL)
+	}
+	if len(td.Options) > 0 {
+		otherNote := ""
+		if td.AllowOther {
+			otherNote = ", allow-other"
+		}
+		a.printf("Options   (%d%s)\n", len(td.Options), otherNote)
+		for _, o := range td.Options {
+			rec := ""
+			if o.Recommended {
+				rec = " (recommended)"
+			}
+			desc := ""
+			if o.Description != "" {
+				desc = " — " + o.Description
+			}
+			a.printf("  - [%s] %s%s%s\n", o.ID, o.Label, rec, desc)
+		}
+	}
+	if td.Decision != nil {
+		a.printf("Decision  %s (%s)\n", td.Decision.Label, td.Decision.ChoiceID)
 	}
 	if td.Body != "" {
 		a.printf("\n%s\n", td.Body)

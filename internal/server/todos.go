@@ -95,13 +95,11 @@ func (s *Server) createTodo(w http.ResponseWriter, r *http.Request) {
 // doneTodo handles POST /api/workspaces/{ws}/todos/{id}/done.
 func (s *Server) doneTodo(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
-	var req struct {
-		Note string `json:"note"`
-	}
+	var req store.TodoDoneInput
 	if !ok || !decode(w, r, &req) {
 		return
 	}
-	td, evs, err := s.store.DoneTodo(r.Context(), actor(r), id, req.Note)
+	td, evs, err := s.store.DoneTodoWith(r.Context(), actor(r), id, req)
 	s.respond(w, http.StatusOK, td, evs, err)
 }
 

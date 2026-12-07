@@ -5699,6 +5699,172 @@ button.md-mention-chip.md-mention-me:hover {
   opacity: 0.85;
 }
 
+/* Structured Decision Cards inside Actionable */
+.decision-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
+
+.decision-binary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
+.decision-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+}
+
+.decision-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xxs);
+  padding: var(--space-xs) var(--space-s);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: inset 0 0 0 var(--border-s) var(--border-strong);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-duration) var(--motion-easing);
+}
+
+.decision-option:hover {
+  background: var(--surface-hover);
+}
+
+.decision-radio,
+.decision-other {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-s);
+  border-radius: var(--radius-s);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 var(--border-s) var(--border-strong);
+  cursor: pointer;
+}
+
+.decision-other {
+  flex-direction: column;
+}
+
+.decision-other-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  cursor: pointer;
+}
+
+.decision-option-selected,
+.decision-radio-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.decision-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.decision-option-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.decision-option-label {
+  font-size: var(--size-s);
+  font-weight: var(--weight-ui-medium);
+  color: var(--text);
+}
+
+.decision-option-desc {
+  font-size: var(--size-xs);
+  color: var(--text-secondary);
+}
+
+.decision-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.decision-note-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.decision-resolved {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-s);
+  border-radius: var(--radius-s);
+  background: var(--panel-head);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+  font-size: var(--size-s);
+}
+
+.decision-resolved-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-secondary);
+}
+
+.decision-resolved-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.decision-resolved-note {
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
+
+.todo-options-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.todo-option-edit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-xxs);
+}
+
+.todo-allow-other-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--size-s);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .decision-binary,
+  .todo-option-edit-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .todo-tab-count {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

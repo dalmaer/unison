@@ -42,30 +42,55 @@ type TodoItem struct {
 	Status string `json:"status"`
 }
 
+// TodoOption is a structured choice on a decision TODO.
+type TodoOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	Recommended bool   `json:"recommended,omitempty"`
+}
+
+// TodoDecision records the selected option when a decision TODO is completed.
+type TodoDecision struct {
+	ChoiceID string `json:"choice_id"`
+	Label    string `json:"label"`
+	Note     string `json:"note,omitempty"`
+}
+
+// TodoDoneInput holds the choice selection and/or note when completing a TODO.
+type TodoDoneInput struct {
+	ChoiceID string `json:"choice_id,omitempty"`
+	Other    string `json:"other,omitempty"`
+	Note     string `json:"note,omitempty"`
+}
+
 // Todo is an actionable task assigned to a human participant in a workspace (#915).
 type Todo struct {
-	ID            int64     `json:"id"`
-	WorkspaceID   string    `json:"workspace_id"`
-	Title         string    `json:"title"`
-	Body          string    `json:"body"`
-	CreatorID     *int64    `json:"creator_id,omitempty"`
-	CreatorName   string    `json:"creator_name,omitempty"`
-	CreatorEmoji  string    `json:"creator_emoji,omitempty"`
-	AssigneeID    int64     `json:"assignee_id"`
-	AssigneeName  string    `json:"assignee_name,omitempty"`
-	AssigneeEmoji string    `json:"assignee_emoji,omitempty"`
-	ItemID        *int64    `json:"item_id,omitempty"`
-	ItemNumber    int64     `json:"item_number,omitempty"`
-	Item          *TodoItem `json:"item,omitempty"`
-	PRURL         string    `json:"pr_url,omitempty"`
-	Status        string    `json:"status"`
-	SnoozedUntil  *int64    `json:"snoozed_until,omitempty"`
-	DoneNote      string    `json:"done_note,omitempty"`
-	DoneByID      *int64    `json:"done_by_id,omitempty"`
-	DoneByName    string    `json:"done_by_name,omitempty"`
-	DoneByEmoji   string    `json:"done_by_emoji,omitempty"`
-	CreatedAt     int64     `json:"created_at"`
-	DoneAt        *int64    `json:"done_at,omitempty"`
+	ID            int64         `json:"id"`
+	WorkspaceID   string        `json:"workspace_id"`
+	Title         string        `json:"title"`
+	Body          string        `json:"body"`
+	CreatorID     *int64        `json:"creator_id,omitempty"`
+	CreatorName   string        `json:"creator_name,omitempty"`
+	CreatorEmoji  string        `json:"creator_emoji,omitempty"`
+	AssigneeID    int64         `json:"assignee_id"`
+	AssigneeName  string        `json:"assignee_name,omitempty"`
+	AssigneeEmoji string        `json:"assignee_emoji,omitempty"`
+	ItemID        *int64        `json:"item_id,omitempty"`
+	ItemNumber    int64         `json:"item_number,omitempty"`
+	Item          *TodoItem     `json:"item,omitempty"`
+	PRURL         string        `json:"pr_url,omitempty"`
+	Status        string        `json:"status"`
+	SnoozedUntil  *int64        `json:"snoozed_until,omitempty"`
+	DoneNote      string        `json:"done_note,omitempty"`
+	DoneByID      *int64        `json:"done_by_id,omitempty"`
+	DoneByName    string        `json:"done_by_name,omitempty"`
+	DoneByEmoji   string        `json:"done_by_emoji,omitempty"`
+	CreatedAt     int64         `json:"created_at"`
+	DoneAt        *int64        `json:"done_at,omitempty"`
+	Options       []TodoOption  `json:"options,omitempty"`
+	AllowOther    bool          `json:"allow_other,omitempty"`
+	Decision      *TodoDecision `json:"decision,omitempty"`
 
 	// Surfaced notify-section item fields (#919); omitted on regular TODOs.
 	Kind           string   `json:"kind,omitempty"`
@@ -91,12 +116,14 @@ type UserTodo struct {
 // TodoInput holds the fields for creating a TODO. Either AssigneeID or
 // Assignee (participant name in the workspace) must name a human participant.
 type TodoInput struct {
-	Title      string `json:"title"`
-	Body       string `json:"body"`
-	AssigneeID int64  `json:"assignee_id"`
-	Assignee   string `json:"assignee"`
-	ItemID     *int64 `json:"item_id"`
-	PRURL      string `json:"pr_url"`
+	Title      string       `json:"title"`
+	Body       string       `json:"body"`
+	AssigneeID int64        `json:"assignee_id"`
+	Assignee   string       `json:"assignee"`
+	ItemID     *int64       `json:"item_id"`
+	PRURL      string       `json:"pr_url"`
+	Options    []TodoOption `json:"options,omitempty"`
+	AllowOther bool         `json:"allow_other,omitempty"`
 }
 
 // TodoPatch holds optional updates to a TODO.
@@ -112,6 +139,7 @@ type TodoPatch struct {
 const selectTodos = `SELECT t.id, t.workspace_id, t.title, t.body, t.creator_id, t.assignee_id,
 	t.item_id, t.pr_url, t.status, t.snoozed_until, t.done_note, t.done_by_id,
 	t.created_at, t.done_at,
+	t.options_json, t.allow_other, t.decision_json,
 	ap.name, ap.emoji,
 	cp.name, cp.emoji,
 	dp.name, dp.emoji,
@@ -126,10 +154,12 @@ func scanTodo(row interface{ Scan(...any) error }, extra ...any) (*Todo, error) 
 	var td Todo
 	var creatorID, itemID, itemNum, snoozedUntil, doneByID, doneAt sql.NullInt64
 	var creatorName, creatorEmoji, doneByName, doneByEmoji, itemTitle, itemStatus sql.NullString
+	var optionsJSON, decisionJSON string
 	dest := append([]any{
 		&td.ID, &td.WorkspaceID, &td.Title, &td.Body, &creatorID, &td.AssigneeID,
 		&itemID, &td.PRURL, &td.Status, &snoozedUntil, &td.DoneNote, &doneByID,
 		&td.CreatedAt, &doneAt,
+		&optionsJSON, &td.AllowOther, &decisionJSON,
 		&td.AssigneeName, &td.AssigneeEmoji,
 		&creatorName, &creatorEmoji,
 		&doneByName, &doneByEmoji,
@@ -161,6 +191,18 @@ func scanTodo(row interface{ Scan(...any) error }, extra ...any) (*Todo, error) 
 	}
 	if doneAt.Valid {
 		td.DoneAt = &doneAt.Int64
+	}
+	if optionsJSON != "" && optionsJSON != "[]" {
+		var opts []TodoOption
+		if err := json.Unmarshal([]byte(optionsJSON), &opts); err == nil && len(opts) > 0 {
+			td.Options = opts
+		}
+	}
+	if decisionJSON != "" {
+		var dec TodoDecision
+		if err := json.Unmarshal([]byte(decisionJSON), &dec); err == nil && dec.ChoiceID != "" {
+			td.Decision = &dec
+		}
 	}
 	return &td, nil
 }
@@ -257,9 +299,52 @@ func (s *Store) ResolveParticipantID(ctx context.Context, wsID, name string) (in
 	return id, err
 }
 
+const maxTodoOptions = 12
+
+func normalizeTodoOptions(raw []TodoOption, allowOther bool) ([]TodoOption, error) {
+	if len(raw) == 0 {
+		if allowOther {
+			return nil, fmt.Errorf("%w: allow_other requires at least 2 options", ErrInvalid)
+		}
+		return nil, nil
+	}
+	if len(raw) < 2 {
+		return nil, fmt.Errorf("%w: decision TODOs need at least 2 options (got %d)", ErrInvalid, len(raw))
+	}
+	if len(raw) > maxTodoOptions {
+		return nil, fmt.Errorf("%w: at most %d options are allowed", ErrInvalid, maxTodoOptions)
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]TodoOption, 0, len(raw))
+	for _, o := range raw {
+		opt := TodoOption{
+			ID:          strings.TrimSpace(o.ID),
+			Label:       strings.TrimSpace(o.Label),
+			Description: strings.TrimSpace(o.Description),
+			Recommended: o.Recommended,
+		}
+		if opt.ID == "" || opt.Label == "" {
+			return nil, fmt.Errorf("%w: each option must have a non-empty id and label", ErrInvalid)
+		}
+		if len(opt.ID) > 64 {
+			return nil, fmt.Errorf("%w: option id %q exceeds 64 characters", ErrInvalid, opt.ID)
+		}
+		key := strings.ToLower(opt.ID)
+		if key == "other" || key == "__other__" {
+			return nil, fmt.Errorf("%w: option id %q is reserved for custom other answers", ErrInvalid, opt.ID)
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("%w: duplicate option id %q", ErrInvalid, opt.ID)
+		}
+		seen[key] = true
+		out = append(out, opt)
+	}
+	return out, nil
+}
+
 // CreateTodo creates an open TODO assigned to a human participant in actor's
 // workspace, optionally linked to a backlog item and/or pull request URL, and
-// records todo.created.
+// optionally carrying structured decision options. Records todo.created.
 func (s *Store) CreateTodo(ctx context.Context, actor *Participant, in TodoInput) (*Todo, []Event, error) {
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -268,6 +353,18 @@ func (s *Store) CreateTodo(ctx context.Context, actor *Participant, in TodoInput
 	prURL, err := NormalizePRURL(in.PRURL)
 	if err != nil {
 		return nil, nil, err
+	}
+	opts, err := normalizeTodoOptions(in.Options, in.AllowOther)
+	if err != nil {
+		return nil, nil, err
+	}
+	optionsJSON := "[]"
+	if len(opts) > 0 {
+		b, err := json.Marshal(opts)
+		if err != nil {
+			return nil, nil, err
+		}
+		optionsJSON = string(b)
 	}
 	var itemID *int64
 	if in.ItemID != nil && *in.ItemID != 0 {
@@ -293,9 +390,9 @@ func (s *Store) CreateTodo(ctx context.Context, actor *Participant, in TodoInput
 			}
 			resolvedItemID = &it.ID
 		}
-		id, err := t.insert(`INSERT INTO todos (workspace_id, title, body, creator_id, assignee_id, item_id, pr_url, status, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, "id",
-			actor.WorkspaceID, title, strings.TrimSpace(in.Body), actor.ID, assignee.ID, resolvedItemID, prURL, TodoStatusOpen, log.now)
+		id, err := t.insert(`INSERT INTO todos (workspace_id, title, body, creator_id, assignee_id, item_id, pr_url, status, created_at, options_json, allow_other)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, "id",
+			actor.WorkspaceID, title, strings.TrimSpace(in.Body), actor.ID, assignee.ID, resolvedItemID, prURL, TodoStatusOpen, log.now, optionsJSON, in.AllowOther)
 		if err != nil {
 			return err
 		}
@@ -583,6 +680,7 @@ func (s *Store) ListUserTodos(ctx context.Context, userID int64, status string, 
 	query := `SELECT t.id, t.workspace_id, t.title, t.body, t.creator_id, t.assignee_id,
 		t.item_id, t.pr_url, t.status, t.snoozed_until, t.done_note, t.done_by_id,
 		t.created_at, t.done_at,
+		t.options_json, t.allow_other, t.decision_json,
 		ap.name, ap.emoji,
 		cp.name, cp.emoji,
 		dp.name, dp.emoji,
@@ -700,10 +798,18 @@ func (s *Store) CountOpenTodos(ctx context.Context, actor *Participant) (int, er
 	return n, nil
 }
 
-// DoneTodo marks a TODO done with an optional completion note. Agents
+// DoneTodo marks a plain TODO done with an optional completion note. Agents
 // (actor.Sponsor != nil) must provide a non-empty note.
 func (s *Store) DoneTodo(ctx context.Context, actor *Participant, id int64, note string) (*Todo, []Event, error) {
-	note = strings.TrimSpace(note)
+	return s.DoneTodoWith(ctx, actor, id, TodoDoneInput{Note: note})
+}
+
+// DoneTodoWith marks a TODO done, validating choice selection when the TODO
+// defines structured decision options. Agents must provide a non-empty note.
+func (s *Store) DoneTodoWith(ctx context.Context, actor *Participant, id int64, in TodoDoneInput) (*Todo, []Event, error) {
+	note := strings.TrimSpace(in.Note)
+	choiceID := strings.TrimSpace(in.ChoiceID)
+	other := strings.TrimSpace(in.Other)
 	if actor.Sponsor != nil && note == "" {
 		return nil, nil, fmt.Errorf("%w: agents must provide a completion --note when marking a TODO done", ErrInvalid)
 	}
@@ -716,8 +822,54 @@ func (s *Store) DoneTodo(ctx context.Context, actor *Participant, id int64, note
 		if cur.Status == TodoStatusDone {
 			return fmt.Errorf("%w: TODO #%d is already done", ErrConflict, id)
 		}
-		if _, err := t.Exec(`UPDATE todos SET status = ?, done_note = ?, done_by_id = ?, done_at = ?, snoozed_until = NULL WHERE id = ?`,
-			TodoStatusDone, note, actor.ID, log.now, id); err != nil {
+		decisionJSON := ""
+		if len(cur.Options) == 0 {
+			if choiceID != "" || other != "" {
+				return fmt.Errorf("%w: TODO #%d has no decision options", ErrInvalid, id)
+			}
+		} else {
+			if choiceID != "" && other != "" {
+				return fmt.Errorf("%w: specify choice_id or other, not both", ErrInvalid)
+			}
+			if choiceID == "" && other == "" {
+				return fmt.Errorf("%w: TODO #%d requires picking an option", ErrInvalid, id)
+			}
+			var dec TodoDecision
+			if other != "" {
+				if !cur.AllowOther {
+					return fmt.Errorf("%w: TODO #%d does not allow a custom other choice", ErrInvalid, id)
+				}
+				dec = TodoDecision{ChoiceID: "other", Label: other, Note: note}
+			} else {
+				var matched *TodoOption
+				valid := make([]string, len(cur.Options))
+				for i := range cur.Options {
+					valid[i] = cur.Options[i].ID
+					if cur.Options[i].ID == choiceID {
+						matched = &cur.Options[i]
+					}
+				}
+				if matched == nil {
+					for i := range cur.Options {
+						if strings.EqualFold(cur.Options[i].ID, choiceID) {
+							matched = &cur.Options[i]
+							break
+						}
+					}
+				}
+				if matched == nil {
+					return fmt.Errorf("%w: unknown option %q (want one of: %s)", ErrInvalid, choiceID, strings.Join(valid, ", "))
+				}
+				dec = TodoDecision{ChoiceID: matched.ID, Label: matched.Label, Note: note}
+			}
+			b, err := json.Marshal(dec)
+			if err != nil {
+				return err
+			}
+			decisionJSON = string(b)
+		}
+		if _, err := t.Exec(`UPDATE todos SET status = ?, done_note = ?, done_by_id = ?, done_at = ?, snoozed_until = NULL, decision_json = ? WHERE id = ?`,
+			TodoStatusDone, note, actor.ID, log.now, decisionJSON, id); err != nil {
 			return err
 		}
 		td, err = getTodoTx(t, actor.WorkspaceID, id)
@@ -732,7 +884,8 @@ func (s *Store) DoneTodo(ctx context.Context, actor *Participant, id int64, note
 	return td, evs, nil
 }
 
-// ReopenTodo reopens a completed TODO and records todo.reopened.
+// ReopenTodo reopens a completed TODO (clearing any recorded decision) and
+// records todo.reopened.
 func (s *Store) ReopenTodo(ctx context.Context, actor *Participant, id int64) (*Todo, []Event, error) {
 	var td *Todo
 	evs, err := s.tx(ctx, func(t *tx, log *eventLog) error {
@@ -743,7 +896,7 @@ func (s *Store) ReopenTodo(ctx context.Context, actor *Participant, id int64) (*
 		if cur.Status != TodoStatusDone {
 			return fmt.Errorf("%w: TODO #%d is not done", ErrConflict, id)
 		}
-		if _, err := t.Exec(`UPDATE todos SET status = ?, done_note = '', done_by_id = NULL, done_at = NULL, snoozed_until = NULL WHERE id = ?`,
+		if _, err := t.Exec(`UPDATE todos SET status = ?, done_note = '', done_by_id = NULL, done_at = NULL, snoozed_until = NULL, decision_json = '' WHERE id = ?`,
 			TodoStatusOpen, id); err != nil {
 			return err
 		}

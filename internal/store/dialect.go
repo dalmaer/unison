@@ -391,6 +391,10 @@ var addedColumns = []struct{ table, name, sqlite, pg string }{
 	{"items", "number", "INTEGER", "BIGINT"},
 	// Optional built-in Send feedback dialog & triage view (#281).
 	{"workspaces", "feedback_enabled", "INTEGER NOT NULL DEFAULT 0", "BOOLEAN NOT NULL DEFAULT FALSE"},
+	// Structured decision choices on human TODOs (#729).
+	{"todos", "options_json", "TEXT NOT NULL DEFAULT '[]'", "TEXT NOT NULL DEFAULT '[]'"},
+	{"todos", "allow_other", "INTEGER NOT NULL DEFAULT 0", "BOOLEAN NOT NULL DEFAULT FALSE"},
+	{"todos", "decision_json", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // addParticipantColumns adds addedColumns to databases created before them,
@@ -828,7 +832,10 @@ CREATE TABLE IF NOT EXISTS todos (
 	done_note TEXT NOT NULL DEFAULT '',
 	done_by_id INTEGER REFERENCES participants(id) ON DELETE SET NULL,
 	created_at INTEGER NOT NULL,
-	done_at INTEGER
+	done_at INTEGER,
+	options_json TEXT NOT NULL DEFAULT '[]',
+	allow_other INTEGER NOT NULL DEFAULT 0,
+	decision_json TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS todos_ws ON todos(workspace_id, status, id);
 CREATE INDEX IF NOT EXISTS todos_assignee ON todos(assignee_id, status);
@@ -1229,7 +1236,10 @@ CREATE TABLE IF NOT EXISTS todos (
 	done_note TEXT NOT NULL DEFAULT '',
 	done_by_id BIGINT REFERENCES participants(id) ON DELETE SET NULL,
 	created_at BIGINT NOT NULL,
-	done_at BIGINT
+	done_at BIGINT,
+	options_json TEXT NOT NULL DEFAULT '[]',
+	allow_other BOOLEAN NOT NULL DEFAULT FALSE,
+	decision_json TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS todos_ws ON todos(workspace_id, status, id);
 CREATE INDEX IF NOT EXISTS todos_assignee ON todos(assignee_id, status);

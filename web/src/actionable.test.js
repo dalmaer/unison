@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildTodoOptionPayload,
   emptyActionableMessage,
   isTodoActive,
   isTodoMine,
@@ -87,6 +88,27 @@ test("cross-workspace mine flag, mergeUserTodo, itemUpdateToActionable, and sync
   assert.equal(merged.workspace_name, "Beta");
   assert.equal(merged.mine, true);
   assert.equal(merged.done_by_name, "Alex");
+
+  const reopened = mergeUserTodo(
+    { ...merged, decision: { choice_id: "a", label: "Option A" } },
+    { id: 7, workspace_id: "ws_b", status: "open" },
+    me,
+  );
+  assert.equal(reopened.decision, null);
+
+  assert.deepEqual(
+    buildTodoOptionPayload([
+      { label: "Ship now", description: "Deploy today", recommended: true },
+      { label: "Ship now", description: "Duplicate slug" },
+      { label: "Other" },
+      { label: "   " },
+    ]),
+    [
+      { id: "ship-now", label: "Ship now", description: "Deploy today", recommended: true },
+      { id: "ship-now-2", label: "Ship now", description: "Duplicate slug" },
+      { id: "other-2", label: "Other" },
+    ],
+  );
 
   const prevItem = { id: 9, kind: "section_item", workspace_id: "ws_b", workspace_name: "Beta", mine: true, status: "open", title: "Pick color", item_number: 3 };
   const updatedItem = itemUpdateToActionable(prevItem, { id: 9, number: 3, title: "Pick color", status: "done", answered_choice: "Slate", close_note: "Decision: Slate", closed_at: 1234 });

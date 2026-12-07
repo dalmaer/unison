@@ -210,4 +210,30 @@ func TestTodosAPIAndAutoClose(t *testing.T) {
 	if status, got := call(t, "GET", api1+"/todos/"+td4ID, alexTok1, ""); status != http.StatusOK || got["status"] != "done" || got["done_note"] != "Auto-closed: item #"+it2Num+" closed" {
 		t.Errorf("todo after linked item close = %d %v", status, got)
 	}
+
+	// Structured decision TODO via HTTP API.
+	status, dec := call(t, "POST", api1+"/todos", wrenTok, `{
+		"title":"Pick region",
+		"assignee":"Alex",
+		"allow_other":true,
+		"options":[
+			{"id":"us","label":"US Central","recommended":true},
+			{"id":"eu","label":"EU West","description":"Lower latency in Europe"}
+		]
+	}`)
+	if status != http.StatusCreated || dec["allow_other"] != true || len(dec["options"].([]any)) != 2 {
+		t.Fatalf("POST decision todo = %d %v", status, dec)
+	}
+	decID := strconv.Itoa(int(dec["id"].(float64)))
+	if status, _ := call(t, "POST", api1+"/todos/"+decID+"/done", alexTok1, `{}`); status != http.StatusBadRequest {
+		t.Errorf("done decision todo without choice_id = %d, want 400", status)
+	}
+	status, resolved := call(t, "POST", api1+"/todos/"+decID+"/done", alexTok1, `{"choice_id":"eu","note":"GDPR"}`)
+	if status != http.StatusOK {
+		t.Fatalf("done decision todo with choice_id = %d %v", status, resolved)
+	}
+	gotDec, _ := resolved["decision"].(map[string]any)
+	if gotDec["choice_id"] != "eu" || gotDec["label"] != "EU West" {
+		t.Errorf("decision payload = %v", resolved)
+	}
 }

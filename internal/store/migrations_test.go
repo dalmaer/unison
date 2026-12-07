@@ -516,3 +516,89 @@ func TestItemNumbersBackfillMigration(t *testing.T) {
 		s.Close()
 	}
 }
+
+func TestMigrateTodoDecisionColumns(t *testing.T) {
+	dsn := storetest.DSN(t)
+	ctx := context.Background()
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, _, _ := s.CreateWorkspace(ctx, "W", "", "")
+	alex, _, _, _ := s.Join(ctx, ws.ID, "Alex", "")
+	existing, _, err := s.CreateTodo(ctx, alex, TodoInput{Title: "Legacy TODO", AssigneeID: alex.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	raw, err := openRaw(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw.pg {
+		for _, q := range []string{
+			`ALTER TABLE todos DROP COLUMN IF EXISTS decision_json`,
+			`ALTER TABLE todos DROP COLUMN IF EXISTS allow_other`,
+			`ALTER TABLE todos DROP COLUMN IF EXISTS options_json`,
+		} {
+			if _, err := raw.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	} else {
+		for _, q := range []string{
+			`PRAGMA foreign_keys = OFF`,
+			`CREATE TABLE todos_pre_decision (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+				title TEXT NOT NULL,
+				body TEXT NOT NULL DEFAULT '',
+				creator_id INTEGER REFERENCES participants(id) ON DELETE SET NULL,
+				assignee_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+				item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+				pr_url TEXT NOT NULL DEFAULT '',
+				status TEXT NOT NULL DEFAULT 'open',
+				snoozed_until INTEGER,
+				done_note TEXT NOT NULL DEFAULT '',
+				done_by_id INTEGER REFERENCES participants(id) ON DELETE SET NULL,
+				created_at INTEGER NOT NULL,
+				done_at INTEGER
+			)`,
+			`INSERT INTO todos_pre_decision (id, workspace_id, title, body, creator_id, assignee_id, item_id, pr_url, status, snoozed_until, done_note, done_by_id, created_at, done_at)
+				SELECT id, workspace_id, title, body, creator_id, assignee_id, item_id, pr_url, status, snoozed_until, done_note, done_by_id, created_at, done_at FROM todos`,
+			`DROP TABLE todos`,
+			`ALTER TABLE todos_pre_decision RENAME TO todos`,
+			`PRAGMA foreign_keys = ON`,
+		} {
+			if _, err := raw.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	raw.Close()
+
+	for boot := 1; boot <= 2; boot++ {
+		s, err := Open(dsn)
+		if err != nil {
+			t.Fatalf("boot %d: %v", boot, err)
+		}
+		list, err := s.ListTodos(ctx, ws.ID, TodoFilterAll, 0)
+		if err != nil || len(list) == 0 {
+			t.Fatalf("boot %d ListTodos = %+v, %v", boot, list, err)
+		}
+		if boot == 1 {
+			if list[0].ID != existing.ID || list[0].Title != "Legacy TODO" || len(list[0].Options) != 0 || list[0].AllowOther || list[0].Decision != nil {
+				t.Errorf("boot 1 legacy todo = %+v", list[0])
+			}
+			dec, _, err := s.CreateTodo(ctx, alex, TodoInput{
+				Title: "Ship?", AssigneeID: alex.ID,
+				Options: []TodoOption{{ID: "y", Label: "Yes"}, {ID: "n", Label: "No"}},
+			})
+			if err != nil || len(dec.Options) != 2 {
+				t.Fatalf("boot 1 CreateTodo decision = %+v, %v", dec, err)
+			}
+		}
+		s.Close()
+	}
+}
