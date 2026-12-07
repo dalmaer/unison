@@ -6471,7 +6471,8 @@ button.md-mention-chip.md-mention-me:hover {
   color: var(--status-paused);
 }
 
-.status-chip-paused {
+.status-chip-paused,
+.waiting-chip {
   background: var(--warning-transparent);
   box-shadow: inset 0 0 0 var(--border-s) color-mix(in srgb, var(--warning) 45%, transparent);
   color: var(--text);

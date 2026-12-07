@@ -81,11 +81,23 @@ export default function Backlog({ section = null, sections = [], items, allItems
   const hintId = useId();
   const repos = useMemo(() => workspace?.repos || EMPTY_REPOS, [workspace?.repos]);
 
+  const openTodosByItem = useMemo(() => {
+    const map = new Map();
+    for (const td of todos) {
+      if (td.kind === "section_item" || td.status !== "open" || !td.item_id) continue;
+      const list = map.get(td.item_id);
+      if (list) list.push(td);
+      else map.set(td.item_id, [td]);
+    }
+    return map;
+  }, [todos]);
+
   const rows = (groupKey, list) =>
     reorder.arrange(groupKey, list).map((it) => (
       <BacklogRow
         key={it.id}
         item={it}
+        waitingTodos={openTodosByItem.get(it.id)}
         groupKey={groupKey}
         list={list}
         highlight={created === it.id}
@@ -425,6 +437,7 @@ function PendingRow({ title, assigneeId, participants }) {
 
 const BacklogRow = memo(function BacklogRow({
   item,
+  waitingTodos,
   groupKey,
   list,
   highlight,
@@ -492,6 +505,7 @@ const BacklogRow = memo(function BacklogRow({
                 {blockerLabel(blockers)}
               </span>
             )}
+            {waitingTodos?.length > 0 && <WaitingChip todos={waitingTodos} participants={participants} />}
             {item.choices?.length > 0 && (
               <span className={item.answered_choice ? "chip choice-chip choice-chip-answered" : "chip choice-chip"}>
                 {item.answered_choice ? `✓ ${item.answered_choice}` : `${item.choices.length} choices`}
@@ -538,6 +552,17 @@ const BacklogRow = memo(function BacklogRow({
     </div>
   );
 });
+
+function WaitingChip({ todos, participants }) {
+  const who = (td) => td.assignee_name || participants.find((p) => p.id === td.assignee_id)?.name || `participant ${td.assignee_id}`;
+  const names = Array.from(new Set(todos.map(who)));
+  const title = todos.map((td) => `Waiting on @${who(td)}: ${td.title}`).join("\n");
+  return (
+    <span className="chip waiting-chip" title={title}>
+      Waiting on @{names.join(", @")}
+    </span>
+  );
+}
 
 function PRChips({ prs, repos }) {
   if (prs.length === 0) return null;

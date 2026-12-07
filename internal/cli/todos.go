@@ -22,8 +22,12 @@ func (a *app) todo(args []string) error {
 	switch sub {
 	case "ls", "list":
 		return a.todoList(args)
+	case "show", "get":
+		return a.todoShow(args)
 	case "add":
 		return a.todoAdd(args)
+	case "edit", "update":
+		return a.todoEdit(args)
 	case "done":
 		return a.todoDone(args)
 	case "reopen":
@@ -132,6 +136,82 @@ func (a *app) todoListAllWorkspaces(status string) error {
 	for _, ut := range list {
 		a.printf("[%s (%s)]  %s\n", ut.WorkspaceName, ut.WorkspaceID, todoLine(&ut.Todo))
 	}
+	return nil
+}
+
+func (a *app) todoShow(args []string) error {
+	args, err := positionalArgs("todo show", args)
+	if err != nil {
+		return err
+	}
+	id, err := oneID(args, "todo show <id>")
+	if err != nil {
+		return err
+	}
+	var td store.Todo
+	if ok, err := a.call("GET", fmt.Sprintf("/todos/%d", id), nil, &td, false); !ok {
+		return err
+	}
+	a.printTodoDetail(&td)
+	return nil
+}
+
+func (a *app) todoEdit(args []string) error {
+	fs := flag.NewFlagSet("todo edit", flag.ContinueOnError)
+	patch := map[string]any{}
+	fs.Func("title", "new title", func(v string) error {
+		patch["title"] = v
+		return nil
+	})
+	fs.Func("body", "new details (Markdown; empty string clears)", func(v string) error {
+		patch["body"] = v
+		return nil
+	})
+	fs.Func("to", "reassign to human participant name or ID", func(v string) error {
+		trimmed := strings.TrimPrefix(strings.TrimSpace(v), "@")
+		if trimmed == "" {
+			return fmt.Errorf("--to requires a participant name or id")
+		}
+		if id, err := parseID(trimmed); err == nil {
+			patch["assignee_id"] = id
+		} else {
+			patch["assignee"] = trimmed
+		}
+		return nil
+	})
+	fs.Func("item", "linked backlog item number/ID (0 or none to unlink)", func(v string) error {
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" || trimmed == "0" || strings.EqualFold(trimmed, "none") {
+			patch["item_id"] = 0
+			return nil
+		}
+		id, err := parseID(trimmed)
+		if err != nil {
+			return err
+		}
+		patch["item_id"] = id
+		return nil
+	})
+	fs.Func("pr", `linked GitHub PR URL ("" to unlink)`, func(v string) error {
+		patch["pr_url"] = strings.TrimSpace(v)
+		return nil
+	})
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := oneID(pos, "todo edit <id> [--title T] [--body B] [--to Name|ID] [--item ID|0] [--pr URL]")
+	if err != nil {
+		return err
+	}
+	if len(patch) == 0 {
+		return fmt.Errorf("%w: todo edit requires at least one of --title, --body, --to, --item, --pr", errUsage)
+	}
+	var td store.Todo
+	if ok, err := a.call("PATCH", fmt.Sprintf("/todos/%d", id), patch, &td, true); !ok {
+		return err
+	}
+	a.printTodoDetail(&td)
 	return nil
 }
 

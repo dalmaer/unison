@@ -162,4 +162,26 @@ func TestTodosAPIAndAutoClose(t *testing.T) {
 	if _, body := getAs(t, api2+"/events?after=0", alexTok2); !strings.Contains(body, `"todo.deleted"`) {
 		t.Errorf("events missing todo.deleted: %s", body)
 	}
+
+	// GET /todos/{id}, PATCH /todos/{id}, and auto-close on linked backlog item close.
+	_, it2 := call(t, "POST", api1+"/backlog", wrenTok, `{"title":"Rotate tokens"}`)
+	it2Num := strconv.Itoa(int(it2["number"].(float64)))
+	_, td4 := call(t, "POST", api1+"/todos", wrenTok, `{"title":"Approve rotation","assignee":"Alex","item_id":`+it2Num+`}`)
+	td4ID := strconv.Itoa(int(td4["id"].(float64)))
+
+	if status, got := call(t, "GET", api1+"/todos/"+td4ID, alexTok1, ""); status != http.StatusOK || got["title"] != "Approve rotation" {
+		t.Fatalf("GET /todos/%s = %d %v", td4ID, status, got)
+	}
+	if status, _ := call(t, "GET", api1+"/todos/999999", alexTok1, ""); status != http.StatusNotFound {
+		t.Errorf("GET missing todo = %d, want 404", status)
+	}
+	if status, patched := call(t, "PATCH", api1+"/todos/"+td4ID, alexTok1, `{"title":"Approve prod rotation","assignee":"Bob","body":"Double check TTL"}`); status != http.StatusOK || patched["title"] != "Approve prod rotation" || patched["assignee_name"] != "Bob" || patched["body"] != "Double check TTL" {
+		t.Fatalf("PATCH /todos/%s = %d %v", td4ID, status, patched)
+	}
+	if status, _ := call(t, "POST", api1+"/backlog/"+it2Num+"/close", wrenTok, `{"note":"rotated"}`); status != http.StatusOK {
+		t.Fatalf("close item = %d", status)
+	}
+	if status, got := call(t, "GET", api1+"/todos/"+td4ID, alexTok1, ""); status != http.StatusOK || got["status"] != "done" || got["done_note"] != "Auto-closed: item #"+it2Num+" closed" {
+		t.Errorf("todo after linked item close = %d %v", status, got)
+	}
 }

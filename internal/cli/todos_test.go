@@ -120,6 +120,25 @@ func TestTodosCLI(t *testing.T) {
 		t.Errorf("done list after PR merge webhook = %q", doneOut)
 	}
 
+	// `todo show` and `todo edit`, plus auto-close when linked backlog item closes.
+	e.ok(agent, "backlog", "add", "Publish release")
+	out3 := e.ok(agent, "todo", "add", "Sign release tag", "--to", "Alex", "--item", "2")
+	id3 := regexp.MustCompile(`TODO #(\d+)`).FindStringSubmatch(out3)[1]
+	if shown := e.ok(human1, "todo", "show", id3); !strings.Contains(shown, "Sign release tag") || !strings.Contains(shown, "Item      #2 Publish release") {
+		t.Errorf("todo show = %q", shown)
+	}
+	if _, errOut, code := e.run(human1, "todo", "edit", id3); code != 1 || !strings.Contains(errOut, "usage") {
+		t.Errorf("todo edit without flags = exit %d, stderr %q", code, errOut)
+	}
+	edited := e.ok(human1, "todo", "edit", id3, "--title", "Sign v2 tag", "--body", "Use hardware key")
+	if !strings.Contains(edited, "Sign v2 tag") || !strings.Contains(edited, "Use hardware key") {
+		t.Errorf("todo edit = %q", edited)
+	}
+	e.ok(agent, "backlog", "close", "2", "--note", "released")
+	if closed := e.ok(human1, "todo", "show", id3); !strings.Contains(closed, "Auto-closed: item #2 closed") {
+		t.Errorf("todo show after item close = %q", closed)
+	}
+
 	// Delete TODO.
 	if delOut := e.ok(human1, "todo", "delete", id1); !strings.Contains(delOut, "Deleted TODO #"+id1) {
 		t.Errorf("todo delete = %q", delOut)

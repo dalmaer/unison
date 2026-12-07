@@ -661,20 +661,20 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "todo",
-		Description: "Manage human TODOs: action=list|add|done|reopen|snooze|delete.",
+		Description: "Manage human TODOs: action=list|show|add|edit|done|reopen|snooze|delete.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
-		Workspace  string `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
-		Action     string `json:"action" jsonschema:"One of: list, add, done, reopen, snooze, delete"`
-		ID         int64  `json:"id,omitempty" jsonschema:"TODO ID (for done, reopen, snooze, delete)"`
-		Status     string `json:"status,omitempty" jsonschema:"Filter for list: active, snoozed, open, done, all"`
-		Assignee   string `json:"assignee,omitempty" jsonschema:"Filter for list (participant name, ID, or me)"`
-		Title      string `json:"title,omitempty" jsonschema:"TODO title (for add)"`
-		Body       string `json:"body,omitempty" jsonschema:"TODO description (for add)"`
-		AssigneeID int64  `json:"assignee_id,omitempty" jsonschema:"Participant ID to assign to (for add)"`
-		ItemID     *int64 `json:"item_id,omitempty" jsonschema:"Linked backlog item ID (for add)"`
-		PRURL      string `json:"pr_url,omitempty" jsonschema:"Linked GitHub PR URL (for add)"`
-		Note       string `json:"note,omitempty" jsonschema:"Completion note (required for agents calling done)"`
-		Duration   string `json:"duration,omitempty" jsonschema:"Snooze duration: 1d, 1w, or off"`
+		Workspace  string  `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
+		Action     string  `json:"action" jsonschema:"One of: list, show, add, edit, done, reopen, snooze, delete"`
+		ID         int64   `json:"id,omitempty" jsonschema:"TODO ID (for show, edit, done, reopen, snooze, delete)"`
+		Status     string  `json:"status,omitempty" jsonschema:"Filter for list: active, snoozed, open, done, all"`
+		Assignee   *string `json:"assignee,omitempty" jsonschema:"Filter for list (participant name, ID, or me), or human participant name for add/edit"`
+		Title      *string `json:"title,omitempty" jsonschema:"TODO title (for add, edit)"`
+		Body       *string `json:"body,omitempty" jsonschema:"TODO description (for add, edit)"`
+		AssigneeID *int64  `json:"assignee_id,omitempty" jsonschema:"Participant ID to assign to (for add, edit)"`
+		ItemID     *int64  `json:"item_id,omitempty" jsonschema:"Linked backlog item ID (for add, edit; 0 clears on edit)"`
+		PRURL      *string `json:"pr_url,omitempty" jsonschema:"Linked GitHub PR URL (for add, edit; empty string clears on edit)"`
+		Note       string  `json:"note,omitempty" jsonschema:"Completion note (required for agents calling done)"`
+		Duration   string  `json:"duration,omitempty" jsonschema:"Snooze duration: 1d, 1w, or off"`
 	}) (*mcp.CallToolResult, any, error) {
 		ws, err := s.mcpWorkspace(ctx, in.Workspace)
 		if err != nil {
@@ -687,21 +687,50 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 			if in.Status != "" {
 				q.Set("status", in.Status)
 			}
-			if in.Assignee != "" {
-				q.Set("assignee", in.Assignee)
+			if in.Assignee != nil && *in.Assignee != "" {
+				q.Set("assignee", *in.Assignee)
 			}
 			if enc := q.Encode(); enc != "" {
 				base += "?" + enc
 			}
 			return s.mcpCallJSON(ctx, http.MethodGet, base, nil)
+		case "show":
+			return s.mcpCallJSON(ctx, http.MethodGet, fmt.Sprintf("%s/%d", base, in.ID), nil)
 		case "add":
-			return s.mcpCallJSON(ctx, http.MethodPost, base, map[string]any{
-				"title":       in.Title,
-				"body":        in.Body,
-				"assignee_id": in.AssigneeID,
-				"item_id":     in.ItemID,
-				"pr_url":      in.PRURL,
-			})
+			body := map[string]any{
+				"title":   deref(in.Title),
+				"body":    deref(in.Body),
+				"item_id": in.ItemID,
+				"pr_url":  deref(in.PRURL),
+			}
+			if in.AssigneeID != nil {
+				body["assignee_id"] = *in.AssigneeID
+			}
+			if in.Assignee != nil && *in.Assignee != "" {
+				body["assignee"] = *in.Assignee
+			}
+			return s.mcpCallJSON(ctx, http.MethodPost, base, body)
+		case "edit":
+			patch := map[string]any{}
+			if in.Title != nil {
+				patch["title"] = *in.Title
+			}
+			if in.Body != nil {
+				patch["body"] = *in.Body
+			}
+			if in.AssigneeID != nil {
+				patch["assignee_id"] = *in.AssigneeID
+			}
+			if in.Assignee != nil {
+				patch["assignee"] = *in.Assignee
+			}
+			if in.ItemID != nil {
+				patch["item_id"] = *in.ItemID
+			}
+			if in.PRURL != nil {
+				patch["pr_url"] = *in.PRURL
+			}
+			return s.mcpCallJSON(ctx, http.MethodPatch, fmt.Sprintf("%s/%d", base, in.ID), patch)
 		case "done":
 			return s.mcpCallJSON(ctx, http.MethodPost, fmt.Sprintf("%s/%d/done", base, in.ID), map[string]any{"note": in.Note})
 		case "reopen":

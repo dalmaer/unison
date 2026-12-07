@@ -49,6 +49,27 @@ func (s *Server) listTodos(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, http.StatusOK, list, nil, err)
 }
 
+// getTodo handles GET /api/workspaces/{ws}/todos/{id}.
+func (s *Server) getTodo(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	td, err := s.store.GetTodo(r.Context(), r.PathValue("ws"), id)
+	s.respond(w, http.StatusOK, td, nil, err)
+}
+
+// updateTodo handles PATCH /api/workspaces/{ws}/todos/{id}.
+func (s *Server) updateTodo(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	var patch store.TodoPatch
+	if !ok || !decode(w, r, &patch) {
+		return
+	}
+	td, evs, err := s.store.UpdateTodo(r.Context(), actor(r), id, patch)
+	s.respond(w, http.StatusOK, td, evs, err)
+}
+
 // createTodo handles POST /api/workspaces/{ws}/todos.
 func (s *Server) createTodo(w http.ResponseWriter, r *http.Request) {
 	var req store.TodoInput

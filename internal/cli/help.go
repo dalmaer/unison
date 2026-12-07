@@ -254,6 +254,10 @@ func normalizeHelpTokens(raw []string) []string {
 		switch sub {
 		case "list":
 			tokens[1] = "ls"
+		case "get":
+			tokens[1] = "show"
+		case "update":
+			tokens[1] = "edit"
 		case "rm":
 			tokens[1] = "delete"
 		}
