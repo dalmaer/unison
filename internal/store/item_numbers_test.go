@@ -184,7 +184,7 @@ func TestPerWorkspaceItemNumberingAndLegacyLookup(t *testing.T) {
 	if err != nil || td2.ItemID == nil || *td2.ItemID != prom.Item.ID || td2.ItemNumber != 6 {
 		t.Fatalf("CreateTodo with legacy ID = %+v, %v", td2, err)
 	}
-	userTodos, err := s.ListUserTodos(ctx, user.ID, TodoFilterActive)
+	userTodos, err := s.ListUserTodos(ctx, user.ID, TodoFilterActive, true)
 	if err != nil || len(userTodos) != 2 {
 		t.Fatalf("ListUserTodos = %+v, %v", userTodos, err)
 	}

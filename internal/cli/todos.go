@@ -51,21 +51,33 @@ func (a *app) todoList(args []string) error {
 	fs := flag.NewFlagSet("todo ls", flag.ContinueOnError)
 	status := fs.String("status", store.TodoFilterActive, "active, snoozed, open, done or all")
 	mine := fs.Bool("mine", false, "only TODOs assigned to you")
+	allAssignees := fs.Bool("all", false, "with --all-workspaces, include teammates' TODOs")
 	var toVal string
 	hasTo := false
 	fs.Func("to", "filter by assignee name or participant id", func(v string) error {
 		toVal, hasTo = v, true
 		return nil
 	})
-	allWorkspaces := fs.Bool("all-workspaces", false, "your TODOs across all workspaces (uses `unison login`)")
+	allWorkspaces := fs.Bool("all-workspaces", false, "TODOs across all your workspaces (uses `unison login`)")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 0 {
-		return fmt.Errorf("%w: todo [ls] [--status active|snoozed|open|done|all] [--mine | --to <Name|ID>] [--all-workspaces]", errUsage)
+		return fmt.Errorf("%w: todo [ls] [--status active|snoozed|open|done|all] [--mine | --to <Name|ID>] [--all-workspaces [--all]]", errUsage)
 	}
 	assignee := strings.TrimPrefix(strings.TrimSpace(toVal), "@")
+	if *allAssignees {
+		if !*allWorkspaces {
+			return fmt.Errorf("%w: --all requires --all-workspaces (single-workspace todo ls already shows everyone)", errUsage)
+		}
+		if *mine {
+			return fmt.Errorf("%w: --all and --mine cannot be combined", errUsage)
+		}
+		if hasTo {
+			return fmt.Errorf("%w: --all and --to cannot be combined", errUsage)
+		}
+	}
 	if hasTo {
 		if assignee == "" {
 			return fmt.Errorf("%w: --to requires a participant name or id", errUsage)
@@ -79,7 +91,7 @@ func (a *app) todoList(args []string) error {
 	}
 
 	if *allWorkspaces {
-		return a.todoListAllWorkspaces(*status)
+		return a.todoListAllWorkspaces(*status, *allAssignees)
 	}
 
 	q := url.Values{}
@@ -109,14 +121,21 @@ func (a *app) todoList(args []string) error {
 	return nil
 }
 
-func (a *app) todoListAllWorkspaces(status string) error {
+func (a *app) todoListAllWorkspaces(status string, includeAll bool) error {
 	tok, err := a.accountToken()
 	if err != nil {
 		return err
 	}
-	path := "/api/me/todos"
+	q := url.Values{}
 	if status != "" {
-		path += "?status=" + url.QueryEscape(status)
+		q.Set("status", status)
+	}
+	if includeAll {
+		q.Set("assignee", "all")
+	}
+	path := "/api/me/todos"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
 	}
 	var raw json.RawMessage
 	if err := a.clientWithToken(tok).do("GET", path, nil, &raw); err != nil {

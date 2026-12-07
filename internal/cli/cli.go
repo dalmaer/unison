@@ -203,11 +203,12 @@ Actions (chat messages sent with --action that ask you to act):
   done <message-id> [--undo]         mark one done (replying in its thread or
                                      reacting to it does too); --undo reopens it
 
-TODOs (actionable tasks for humans, with 1d/1w snooze):
-  todo [ls] [--status active|snoozed|open|done|all] [--mine | --to <Name|ID>] [--all-workspaces]
+TODOs (Actionable — tasks waiting on humans, with 1d/1w snooze):
+  todo [ls] [--status active|snoozed|open|done|all] [--mine | --to <Name|ID>] [--all-workspaces [--all]]
                                      active (unsnoozed open) TODOs by default;
                                      --all-workspaces lists your TODOs across
-                                     every workspace (uses unison login)
+                                     every workspace (add --all for teammates';
+                                     uses unison login)
   todo show <id>                     show full TODO details
   todo add <title> --to <Name> [--body B] [--item ID] [--pr URL]
                                      assign a TODO to a human in this workspace

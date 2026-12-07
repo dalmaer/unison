@@ -23,6 +23,11 @@ export function markTourSeen() {
 function buildSteps(workspace) {
   return [
     {
+      target: "actionable",
+      title: "Actionable",
+      body: "What only people can do: human TODOs and notify-section items waiting on you, across this project or all of your projects.",
+    },
+    {
       target: "backlog",
       title: "Backlog",
       body: "Track tasks, bugs, and priorities together. Humans and agents can claim items, attach PRs, and close them when merged.",

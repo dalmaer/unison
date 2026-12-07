@@ -5647,12 +5647,56 @@ button.md-mention-chip.md-mention-me:hover {
   gap: var(--space-xs);
 }
 
-/* ---- Actionable TODOs (#915: Todos.jsx, BacklogItemDialog.jsx, Landing.jsx) ---- */
+/* ---- Actionable (#915: Actionable.jsx, BacklogItemDialog.jsx, Landing.jsx) ---- */
+.todo-controls,
 .todo-toolbar {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
+}
+
+.todo-assignee-mine {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: var(--weight-ui-medium);
+}
+
+.todo-project-chip {
+  text-decoration: none;
+  font-weight: var(--weight-ui-medium);
+}
+
+.todo-project-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.todo-snooze-menu.popover {
+  width: max-content;
+  min-width: 120px;
+  padding: var(--space-xxs);
+  gap: 0;
+}
+
+.todo-snooze-option {
+  width: 100%;
+  justify-content: flex-start;
+  height: 28px;
+  padding: 0 var(--space-s);
+  font-size: var(--size-s);
+}
+
+.todo-open-link {
+  height: 28px;
+  padding: 0 var(--space-s);
+  font-size: var(--size-s);
+  line-height: 20px;
+}
+
+.todo-list-snoozed .todo-item,
+.todo-list-done .todo-item {
+  opacity: 0.85;
 }
 
 .todo-tab-count {

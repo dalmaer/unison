@@ -154,7 +154,7 @@ test("notification respects per-event toggles, ownership, and self-authored supp
     item: 12,
   });
 
-  // 6. TODO assigned to you (off by default, on when toggled; supports linked item or /todos fallback)
+  // 6. TODO assigned to you (off by default, on when toggled; supports linked item or /actionable fallback)
   const todoWithItem = {
     type: "todo.created",
     actor_id: 2,
@@ -176,7 +176,7 @@ test("notification respects per-event toggles, ownership, and self-authored supp
     title: "🦊 Ada assigned you a TODO",
     body: "Rotate staging secret",
     tag: "todo-6",
-    screen: "todos",
+    screen: "actionable",
   });
   assert.equal(
     notification({ ...todoStandalone, data: { ...todoStandalone.data, assignee_id: 3 } }, me, participants, { prefs: allOn }),
@@ -211,6 +211,7 @@ test("shouldSuppressForFocus suppresses only when visible, focused, and on the m
   assert.equal(shouldSuppressForFocus(sectionItemEv, { view: "section", sectionSlug: "decisions", sections }, true), true);
   assert.equal(shouldSuppressForFocus(sectionItemEv, { view: "section", sectionSlug: "triage", sections }, true), false);
 
+  assert.equal(shouldSuppressForFocus(todoEv, { view: "actionable" }, true), true);
   assert.equal(shouldSuppressForFocus(todoEv, { view: "todos" }, true), true);
   assert.equal(shouldSuppressForFocus(todoEv, { view: "backlog" }, true), false);
 

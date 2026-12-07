@@ -67,14 +67,40 @@ func TestTodosAPIAndAutoClose(t *testing.T) {
 		t.Errorf("GET /me open_todos = %v, want 1", me["open_todos"])
 	}
 
-	// Cross-workspace GET /api/me/todos returns both active TODOs with workspace_name.
+	// Cross-workspace GET /api/me/todos defaults to assignee=me, supports assignee=all (with mine flag), and rejects invalid values.
 	if status, _ := getAs(t, ts.URL+"/api/me/todos", ""); status != http.StatusUnauthorized {
 		t.Errorf("unauthenticated /api/me/todos = %d, want 401", status)
 	}
-	status, myTodos := callList(t, ts.URL+"/api/me/todos", alexAcctTok)
-	if status != http.StatusOK || len(myTodos) != 2 {
-		t.Fatalf("GET /api/me/todos = %d %v, want 2", status, myTodos)
+	if status, _ := getAs(t, ts.URL+"/api/me/todos?assignee=bob", alexAcctTok); status != http.StatusBadRequest {
+		t.Errorf("GET /api/me/todos?assignee=bob = %d, want 400", status)
 	}
+	_, bobTodo := call(t, "POST", api1+"/todos", alexTok1, `{"title":"Bob reviews DNS","assignee":"Bob"}`)
+	wsPrivate, _, _ := st.CreateWorkspaceFor(ctx, bobUser.ID, "Private", "", "")
+	_, bobPrivTok, _, _, _ := st.JoinAsUser(ctx, wsPrivate.ID, bobUser.ID, "Bob", "🐙")
+	call(t, "POST", ts.URL+"/api/workspaces/"+wsPrivate.ID+"/todos", bobPrivTok, `{"title":"Private task","assignee":"Bob"}`)
+
+	status, myTodos := callList(t, ts.URL+"/api/me/todos", alexAcctTok)
+	if status != http.StatusOK || len(myTodos) != 2 || myTodos[0]["mine"] != true || myTodos[1]["mine"] != true {
+		t.Fatalf("GET /api/me/todos = %d %v, want 2 mine=true", status, myTodos)
+	}
+	status, allMyWsTodos := callList(t, ts.URL+"/api/me/todos?assignee=all", alexAcctTok)
+	if status != http.StatusOK || len(allMyWsTodos) != 3 {
+		t.Fatalf("GET /api/me/todos?assignee=all = %d %v, want 3 (Alex's 2 + Bob's 1 in shared ws)", status, allMyWsTodos)
+	}
+	foundBob := false
+	for _, entry := range allMyWsTodos {
+		if entry["id"] == bobTodo["id"] {
+			foundBob = true
+			if entry["mine"] != false {
+				t.Errorf("Bob's entry in assignee=all has mine=%v, want false", entry["mine"])
+			}
+		}
+	}
+	if !foundBob {
+		t.Errorf("Bob's shared-workspace TODO missing from assignee=all: %v", allMyWsTodos)
+	}
+	// Clean up Bob's TODO so subsequent workspace-level assertions stay untouched.
+	call(t, "DELETE", api1+"/todos/"+strconv.Itoa(int(bobTodo["id"].(float64))), alexTok1, "")
 
 	// Snooze 1d hides from active & open_todos & /api/me/todos?status=active, then reappears after 24h.
 	status, snoozed := call(t, "POST", api2+"/todos/"+td2ID+"/snooze", alexTok2, `{"duration":"1d"}`)

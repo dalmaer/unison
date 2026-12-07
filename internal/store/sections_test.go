@@ -204,7 +204,7 @@ func TestSectionNotifyAndStructuredChoices(t *testing.T) {
 	if err != nil || len(wsTodos) != 2 || wsTodos[0].Kind != TodoKindSectionItem {
 		t.Fatalf("ListTodos(Alex) = %+v, %v; want 2 section_item entries", wsTodos, err)
 	}
-	userTodos, err := f.s.ListUserTodos(ctx, f.alex.UserID, TodoFilterActive)
+	userTodos, err := f.s.ListUserTodos(ctx, f.alex.UserID, TodoFilterActive, true)
 	if err != nil || len(userTodos) != 2 || userTodos[0].SectionSlug != "decisions" {
 		t.Fatalf("ListUserTodos(Alex) = %+v, %v; want 2 entries", userTodos, err)
 	}
@@ -263,10 +263,10 @@ func TestSectionNotifyAndStructuredChoices(t *testing.T) {
 	if n, _ := f.s.CountOpenTodos(ctx, f.alex); n != 1 {
 		t.Errorf("CountOpenTodos after auto-close answer = %d, want 1", n)
 	}
-	if activeUser, _ := f.s.ListUserTodos(ctx, f.alex.UserID, TodoFilterActive); len(activeUser) != 1 || activeUser[0].ID != openDec.ID {
+	if activeUser, _ := f.s.ListUserTodos(ctx, f.alex.UserID, TodoFilterActive, true); len(activeUser) != 1 || activeUser[0].ID != openDec.ID {
 		t.Errorf("active ListUserTodos after auto-close = %+v, want only openDec", activeUser)
 	}
-	if doneUser, _ := f.s.ListUserTodos(ctx, f.alex.UserID, TodoFilterDone); len(doneUser) != 1 || doneUser[0].ID != autoDec.ID {
+	if doneUser, _ := f.s.ListUserTodos(ctx, f.alex.UserID, TodoFilterDone, true); len(doneUser) != 1 || doneUser[0].ID != autoDec.ID {
 		t.Errorf("done ListUserTodos after auto-close = %+v, want autoDec", doneUser)
 	}
 }

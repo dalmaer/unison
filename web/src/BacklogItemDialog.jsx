@@ -1,12 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, CheckSquare, CircleAlert, Ellipsis, GitPullRequest, MessagesSquare, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, Ellipsis, GitPullRequest, MessagesSquare, Pencil, Plus, Trash2, X } from "lucide-react";
 import { ArtifactTypeIcon, UploadArtifactDialog, formatArtifactSize, withArtifact } from "./Artifacts.jsx";
 import { STATUS_LABELS, ago, blockerTitle, blockersOf, hoursLeft, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
 import { ActionLine, REACTIONS, Reactions, withDone, withReaction } from "./Chat.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
 import { itemHref, itemLink, messageLink, spaLink } from "./nav.js";
 import { RecurringMarker } from "./Recurring.jsx";
-import { NewTodoDialog, withTodo } from "./Todos.jsx";
+import { NewTodoDialog, withTodo } from "./Actionable.jsx";
 import Button from "./ui/Button.jsx";
 import Checkbox from "./ui/Checkbox.jsx";
 import CopyLinkButton from "./ui/CopyLinkButton.jsx";
@@ -733,8 +733,8 @@ function ItemTodos({ item, items, todos, setTodos, onReloadMe, participants, me,
       </div>
       {linkedTodos.map((td) => (
         <div key={td.id} className="pr-line">
-          <CheckSquare aria-hidden="true" className="muted" />
-          <a {...spaLink(`/w/${item.workspace_id}/todos`, onNavigate)}>
+          <CircleCheck aria-hidden="true" className="muted" />
+          <a {...spaLink(`/w/${item.workspace_id}/actionable`, onNavigate)}>
             #{td.id} {td.title}
           </a>
           <span className="chip">{td.assignee_emoji ? `${td.assignee_emoji} ${td.assignee_name}` : name(participants, td.assignee_id)}</span>

@@ -85,6 +85,7 @@ type Todo struct {
 type UserTodo struct {
 	Todo
 	WorkspaceName string `json:"workspace_name"`
+	Mine          bool   `json:"mine"`
 }
 
 // TodoInput holds the fields for creating a TODO. Either AssigneeID or
@@ -569,10 +570,12 @@ func (s *Store) ListTodos(ctx context.Context, wsID, status string, assigneeID i
 	return out, nil
 }
 
-// ListUserTodos lists TODOs (and notify=true section items, #919) assigned to
-// userID's human participants across all workspaces userID is currently a
-// member of, filtered by status ("active" by default).
-func (s *Store) ListUserTodos(ctx context.Context, userID int64, status string) ([]UserTodo, error) {
+// ListUserTodos lists TODOs (and notify=true section items, #919) across all
+// workspaces userID is currently a member of, filtered by status ("active" by
+// default). When mineOnly is true, only entries assigned to userID are
+// returned; otherwise all human entries in those workspaces are returned with
+// Mine indicating whether each belongs to userID.
+func (s *Store) ListUserTodos(ctx context.Context, userID int64, status string, mineOnly bool) ([]UserTodo, error) {
 	clause, statusArgs, err := todoStatusWhere(status, s.nowMillis())
 	if err != nil {
 		return nil, err
@@ -584,18 +587,21 @@ func (s *Store) ListUserTodos(ctx context.Context, userID int64, status string) 
 		cp.name, cp.emoji,
 		dp.name, dp.emoji,
 		COALESCE(i.number, t.item_id), i.title, i.status,
-		w.name
+		w.name, ap.user_id
 		FROM todos t
 		JOIN workspaces w ON w.id = t.workspace_id
 		JOIN participants ap ON ap.id = t.assignee_id
 		LEFT JOIN participants cp ON cp.id = t.creator_id
 		LEFT JOIN participants dp ON dp.id = t.done_by_id
 		LEFT JOIN items i ON i.id = t.item_id
-		WHERE ap.user_id = ?
-		  AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = t.workspace_id AND m.user_id = ?)` +
-		clause +
-		` ORDER BY t.status = 'done', COALESCE(t.done_at, t.created_at) DESC, t.id DESC`
-	args := append([]any{userID, userID}, statusArgs...)
+		WHERE EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = t.workspace_id AND m.user_id = ?)`
+	args := []any{userID}
+	if mineOnly {
+		query += ` AND ap.user_id = ?`
+		args = append(args, userID)
+	}
+	query += clause + ` ORDER BY t.status = 'done', COALESCE(t.done_at, t.created_at) DESC, t.id DESC`
+	args = append(args, statusArgs...)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -603,12 +609,17 @@ func (s *Store) ListUserTodos(ctx context.Context, userID int64, status string) 
 	out := []UserTodo{}
 	for rows.Next() {
 		var wsName string
-		td, err := scanTodo(rows, &wsName)
+		var assigneeUserID sql.NullInt64
+		td, err := scanTodo(rows, &wsName, &assigneeUserID)
 		if err != nil {
 			rows.Close()
 			return nil, err
 		}
-		out = append(out, UserTodo{Todo: *td, WorkspaceName: wsName})
+		out = append(out, UserTodo{
+			Todo:          *td,
+			WorkspaceName: wsName,
+			Mine:          assigneeUserID.Valid && assigneeUserID.Int64 == userID,
+		})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -619,17 +630,23 @@ func (s *Store) ListUserTodos(ctx context.Context, userID int64, status string) 
 	if !include {
 		return out, nil
 	}
-	nq := selectNotifyItems + `, w.name
+	nq := selectNotifyItems + `, w.name, ap.user_id
 		FROM items i
 		JOIN sections s ON s.id = i.section_id
 		JOIN workspaces w ON w.id = i.workspace_id
 		JOIN participants ap ON ap.id = i.assignee_id
 		LEFT JOIN participants cp ON cp.id = i.created_by
 		LEFT JOIN participants ab ON ab.id = i.answered_by_id
-		WHERE ap.user_id = ? AND ap.sponsor_user_id IS NULL AND COALESCE(ap.revoked_at, 0) = 0
+		WHERE ap.sponsor_user_id IS NULL AND COALESCE(ap.revoked_at, 0) = 0
 		  AND s.notify = ?
-		  AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = i.workspace_id AND m.user_id = ?)` + nClause
-	qArgs := append([]any{userID, true, userID}, nArgs...)
+		  AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id = i.workspace_id AND m.user_id = ?)`
+	qArgs := []any{true, userID}
+	if mineOnly {
+		nq += ` AND ap.user_id = ?`
+		qArgs = append(qArgs, userID)
+	}
+	nq += nClause
+	qArgs = append(qArgs, nArgs...)
 	nrows, err := s.db.QueryContext(ctx, nq, qArgs...)
 	if err != nil {
 		return nil, err
@@ -638,11 +655,16 @@ func (s *Store) ListUserTodos(ctx context.Context, userID int64, status string) 
 	added := false
 	for nrows.Next() {
 		var wsName string
-		td, err := scanNotifyTodo(nrows, &wsName)
+		var assigneeUserID sql.NullInt64
+		td, err := scanNotifyTodo(nrows, &wsName, &assigneeUserID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, UserTodo{Todo: *td, WorkspaceName: wsName})
+		out = append(out, UserTodo{
+			Todo:          *td,
+			WorkspaceName: wsName,
+			Mine:          assigneeUserID.Valid && assigneeUserID.Int64 == userID,
+		})
 		added = true
 	}
 	if err := nrows.Err(); err != nil {

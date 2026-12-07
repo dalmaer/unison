@@ -8,11 +8,23 @@ import (
 	"github.com/digitalex/unison/internal/store"
 )
 
-// listMyTodos handles GET /api/me/todos: cross-workspace TODOs assigned to the
-// signed-in user across all workspaces they are a member of.
+// listMyTodos handles GET /api/me/todos: cross-workspace TODOs across all
+// workspaces the signed-in user is a member of. Defaults to assignee=me (only
+// entries assigned to the caller); pass ?assignee=all to include teammates'
+// entries across those workspaces (each includes "mine": true|false).
 func (s *Server) listMyTodos(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
-	list, err := s.store.ListUserTodos(r.Context(), signedIn(r).user.ID, status)
+	mineOnly := true
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("assignee"))) {
+	case "", "me":
+		mineOnly = true
+	case "all":
+		mineOnly = false
+	default:
+		writeError(w, http.StatusBadRequest, "assignee must be me or all")
+		return
+	}
+	list, err := s.store.ListUserTodos(r.Context(), signedIn(r).user.ID, status, mineOnly)
 	s.respond(w, http.StatusOK, list, nil, err)
 }
 

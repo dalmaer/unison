@@ -1,4 +1,4 @@
-import { Bot, Check, CheckSquare, Github, ListChecks, LogIn, PenTool, Plus, Repeat, SlidersHorizontal } from "lucide-react";
+import { Bot, Check, CircleCheck, Github, ListChecks, LogIn, PenTool, Plus, Repeat, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AccountMenu, AppleLogo } from "./Account.jsx";
 import { api } from "./api.js";
@@ -128,7 +128,7 @@ function WorkspaceDock({ account, workspaces, workspacesError, showLists, naviga
     }
     let live = true;
     const refresh = () =>
-      api("GET", "/api/me/todos?status=active").then(
+      api("GET", "/api/me/todos?status=active&assignee=me").then(
         (list) => live && setMyTodos(Array.isArray(list) ? list : []),
         () => {},
       );
@@ -139,7 +139,7 @@ function WorkspaceDock({ account, workspaces, workspacesError, showLists, naviga
   }, [account.user?.id]);
 
   const refreshTodos = () =>
-    api("GET", "/api/me/todos?status=active").then(
+    api("GET", "/api/me/todos?status=active&assignee=me").then(
       (list) => setMyTodos(Array.isArray(list) ? list : []),
       () => {},
     );
@@ -212,11 +212,11 @@ function WorkspaceDock({ account, workspaces, workspacesError, showLists, naviga
         </ul>
       )}
       {account.user && myTodos.length > 0 && (
-        <div className="ws-dock-todos" aria-label="Your TODOs">
+        <div className="ws-dock-todos" aria-label="Actionable">
           <div className="ws-dock-subhead">
             <span className="ws-dock-subhead-title">
-              <CheckSquare aria-hidden="true" />
-              Your TODOs
+              <CircleCheck aria-hidden="true" />
+              Actionable
             </span>
             <span className="chip">{myTodos.length}</span>
           </div>
@@ -226,7 +226,7 @@ function WorkspaceDock({ account, workspaces, workspacesError, showLists, naviga
               const linkedNum = todoItemNum(td);
               const targetHref = isSectionItem
                 ? `/w/${td.workspace_id}/s/${td.section_slug}?item=${linkedNum || td.id}`
-                : `/w/${td.workspace_id}/todos`;
+                : `/w/${td.workspace_id}/actionable`;
               return (
                 <li key={`${td.kind || "todo"}-${td.workspace_id}-${td.id}`} className="ws-dock-todo-row">
                   <a

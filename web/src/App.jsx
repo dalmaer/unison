@@ -11,8 +11,9 @@ import Field from "./ui/Field.jsx";
 import { Input } from "./ui/Input.jsx";
 
 // Pages: "/" is Home (the landing page, or the workspace list when signed
-// in); "/w/:id" is a workspace's backlog, "/w/:id/recurring" its recurring
-// tasks, "/w/:id/ideas" its Ideas board, "/w/:id/chat" its chat, "/w/:id/settings" its settings,
+// in); "/w/:id" is a workspace's backlog, "/w/:id/actionable" (alias "/todos")
+// its Actionable screen, "/w/:id/recurring" its recurring tasks, "/w/:id/ideas"
+// its Ideas board, "/w/:id/chat" its chat, "/w/:id/settings" its settings,
 // "/w/:id/join?invite=…" where an invite link lands; "/me" is your profile;
 // "/auth/device" approves a `unison login`; "/privacy-policy" and
 // "/terms-of-service" are the legal pages.
@@ -24,6 +25,14 @@ export default function App() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  useEffect(() => {
+    const legacyTodos = path.match(/^\/w\/([^/]+)\/todos\/?$/);
+    if (legacyTodos) {
+      const canonical = `/w/${legacyTodos[1]}/actionable${window.location.search}${window.location.hash}`;
+      window.history.replaceState(null, "", canonical);
+      setPath(`/w/${legacyTodos[1]}/actionable`);
+    }
+  }, [path]);
   const navigate = (to) => {
     window.history.pushState(null, "", to);
     setPath(window.location.pathname);
@@ -62,11 +71,14 @@ export default function App() {
       />
     );
   }
-  const match = path.match(/^\/w\/([^/]+)(?:\/(settings|join|recurring|ideas|feedback|chat|todos|artifacts))?/);
+  const match = path.match(/^\/w\/([^/]+)(?:\/(actionable|settings|join|recurring|ideas|feedback|chat|todos|artifacts))?/);
   if (match && match[2] === "join") return <JoinPage id={match[1]} account={account} navigate={navigate} />;
   // Keyed by id: switching workspaces remounts the page, so its data, live
   // stream and dialogs start fresh for the new one.
-  if (match) return <Workspace key={match[1]} id={match[1]} view={match[2] || "backlog"} navigate={navigate} account={account} />;
+  if (match) {
+    const view = match[2] === "todos" ? "actionable" : match[2] || "backlog";
+    return <Workspace key={match[1]} id={match[1]} view={view} navigate={navigate} account={account} />;
+  }
   if (path === "/auth/device") return <DevicePage account={account} navigate={navigate} />;
   if (path === "/me") return <Profile account={account} navigate={navigate} />;
   const Legal = LEGAL_PATHS[path];

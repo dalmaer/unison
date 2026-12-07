@@ -181,22 +181,64 @@ func TestCrossWorkspaceUserTodosAndAutoClose(t *testing.T) {
 	bob1, _, _, _, _ := s.JoinAsUser(ctx, ws1.ID, bobUser.ID, "Bob", "🐙")
 	alex2, _, _, _, _ := s.JoinAsUser(ctx, ws2.ID, alexUser.ID, "Alex", "🧑")
 
+	ws3, _, _ := s.CreateWorkspaceFor(ctx, bobUser.ID, "Private", "", "")
+	bob3, _, _, _, _ := s.JoinAsUser(ctx, ws3.ID, bobUser.ID, "Bob", "🐙")
+
 	t1, _, _ := s.CreateTodo(ctx, bob1, TodoInput{Title: "Approve Alpha release", AssigneeID: alex1.ID, PRURL: "https://github.com/acme/alpha/pull/9"})
 	t2, _, _ := s.CreateTodo(ctx, alex2, TodoInput{Title: "Rotate Beta keys", AssigneeID: alex2.ID})
-	_, _, _ = s.CreateTodo(ctx, alex1, TodoInput{Title: "Bob's task", AssigneeID: bob1.ID})
+	tBob, _, _ := s.CreateTodo(ctx, alex1, TodoInput{Title: "Bob's task", AssigneeID: bob1.ID})
+	_, _, _ = s.CreateTodo(ctx, bob3, TodoInput{Title: "Secret task", AssigneeID: bob3.ID})
 
-	list, err := s.ListUserTodos(ctx, alexUser.ID, TodoFilterActive)
-	if err != nil || len(list) != 2 {
-		t.Fatalf("ListUserTodos(Alex, active) = %+v, %v; want 2", list, err)
+	// Notify section item assigned to Bob in Alpha also surfaces when mineOnly=false (with Mine=false).
+	sec, _, err := s.AddSection(ctx, alex1, SectionInput{Name: "Needs you", Notify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobSecItem, _, err := s.AddItemWithOptions(ctx, alex1, ItemInput{Title: "Bob decision", AssigneeID: bob1.ID, SectionID: &sec.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := s.ListUserTodos(ctx, alexUser.ID, TodoFilterActive, true)
+	if err != nil || len(list) != 2 || !list[0].Mine || !list[1].Mine {
+		t.Fatalf("ListUserTodos(Alex, active, mineOnly=true) = %+v, %v; want 2 mine=true", list, err)
+	}
+	allList, err := s.ListUserTodos(ctx, alexUser.ID, TodoFilterActive, false)
+	if err != nil || len(allList) != 4 {
+		t.Fatalf("ListUserTodos(Alex, active, mineOnly=false) = %+v, %v; want 4 (excludes Bob's private workspace)", allList, err)
+	}
+	seenBobTodo, seenBobSec := false, false
+	for _, ut := range allList {
+		if ut.WorkspaceID == ws3.ID {
+			t.Errorf("leaked non-member workspace todo: %+v", ut)
+		}
+		if ut.Kind == "" && ut.ID == tBob.ID {
+			seenBobTodo = true
+			if ut.Mine {
+				t.Errorf("Bob's todo has Mine=true for Alex: %+v", ut)
+			}
+		}
+		if ut.Kind == TodoKindSectionItem && ut.ID == bobSecItem.ID {
+			seenBobSec = true
+			if ut.Mine {
+				t.Errorf("Bob's notify item has Mine=true for Alex: %+v", ut)
+			}
+		}
+		if ut.Kind == "" && (ut.ID == t1.ID || ut.ID == t2.ID) && !ut.Mine {
+			t.Errorf("Alex's todo has Mine=false: %+v", ut)
+		}
+	}
+	if !seenBobTodo || !seenBobSec {
+		t.Errorf("expected both Bob's todo (%v) and notify section item (%v) in mineOnly=false list", seenBobTodo, seenBobSec)
 	}
 	// Snoozing t2 hides it from active cross-workspace list, keeps it in open.
 	if _, _, err := s.SnoozeTodo(ctx, alex2, t2.ID, "1d"); err != nil {
 		t.Fatal(err)
 	}
-	if active, _ := s.ListUserTodos(ctx, alexUser.ID, TodoFilterActive); len(active) != 1 || active[0].ID != t1.ID || active[0].WorkspaceName != "Alpha" {
+	if active, _ := s.ListUserTodos(ctx, alexUser.ID, TodoFilterActive, true); len(active) != 1 || active[0].ID != t1.ID || active[0].WorkspaceName != "Alpha" || !active[0].Mine {
 		t.Errorf("active ListUserTodos = %+v, want only Alpha TODO", active)
 	}
-	if open, _ := s.ListUserTodos(ctx, alexUser.ID, TodoFilterOpen); len(open) != 2 {
+	if open, _ := s.ListUserTodos(ctx, alexUser.ID, TodoFilterOpen, true); len(open) != 2 {
 		t.Errorf("open ListUserTodos = %+v, want 2", open)
 	}
 

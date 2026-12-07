@@ -262,7 +262,7 @@ export function shouldSuppressForFocus(event, context = {}, focused = isWindowFo
       return true;
     case "todo.created":
     case "todo.added":
-      return view === "todos";
+      return view === "actionable" || view === "todos";
     case "backlog.added":
     case "backlog.closed":
     case "pr.linked": {
@@ -369,7 +369,7 @@ export function notification(event, me, participants = [], options = {}) {
         title: `${name} assigned you a TODO`,
         body: preview(d.title),
         tag: `todo-${d.id}`,
-        ...(linkedItem ? { item: linkedItem } : { screen: "todos" }),
+        ...(linkedItem ? { item: linkedItem } : { screen: "actionable" }),
       };
     }
     default:
@@ -407,8 +407,8 @@ export function useNotifier(me, participants, view, context = {}) {
           window.dispatchEvent(new CustomEvent(SHOW_MESSAGE, { detail: n.message }));
         } else if (n.item) {
           window.dispatchEvent(new CustomEvent(OPEN_ITEM, { detail: n.item }));
-        } else if (n.screen === "todos" && cur.workspaceId) {
-          spaNavigate(`/w/${cur.workspaceId}/todos`);
+        } else if ((n.screen === "actionable" || n.screen === "todos") && cur.workspaceId) {
+          spaNavigate(`/w/${cur.workspaceId}/actionable`);
         }
         shown.close();
       };
